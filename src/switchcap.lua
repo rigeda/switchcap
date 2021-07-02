@@ -1,5 +1,6 @@
 -- Switch cap module to simulate a switched capacitor circuit
 
+local modname = ...
 local math = math
 local pairs = pairs
 
@@ -85,7 +86,6 @@ function sim(states,nodeV, N)
 	for i = 1,N do 		-- Do it for N iterations
 		local nds = nodes[stateNum]	-- Node list for this state
 		local con = conn[stateNum]	-- Connectivity map for this state
-		local maxError
 		-- Create the initial guess for the node voltages
 		local vnodes = {}
 		-- Initialize everything to 0 
@@ -96,6 +96,7 @@ function sim(states,nodeV, N)
 			vnodes[nds[j]] = nodeV[nds[j]] and nodeV[nds[j]](stateNum,vnodes,i) or 0
 		end
 		while true do
+			local maxError
 			-- Loop through all the nodes
 			for j = 1,#nds do
 				local nodeN = nds[j]
@@ -108,7 +109,7 @@ function sim(states,nodeV, N)
 						num = num + (vi[con[nodeN][m].name]+Fm*vnodes[Nm])*con[nodeN][m].val
 						den = den + Fm*con[nodeN][m].val
 					end
-					if j == 1 then 
+					if not maxError then 
 						maxError = math.abs(vnodes[nodeN]-num/den)
 					elseif math.abs(vnodes[nodeN]-num/den) > maxError then
 						maxError = math.abs(vnodes[nodeN]-num/den)
@@ -118,11 +119,13 @@ function sim(states,nodeV, N)
 			end
 			-- Check if any of the nodes applied voltages change as a result of the new calculated values
 			for j = 1,#nds do
-				local newV = nodeV[nds[j]](stateNum,vnodes,i)
-				if math.abs(newV-vnodes[nds[j]]) > maxError then
-					maxError = math.abs(newV-vnodes[nds[j]])
+				if nodeV[nds[j]] then
+					local newV = nodeV[nds[j]](stateNum,vnodes,i)
+					if math.abs(newV-vnodes[nds[j]]) > maxError then
+						maxError = math.abs(newV-vnodes[nds[j]])
+					end
+					vnodes[nds[j]] = newV
 				end
-				vnodes[nds[j]] = newV
 			end				
 			-- Check if convergence reached
 			if maxError <  1e-6 then
