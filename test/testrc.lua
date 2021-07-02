@@ -25,17 +25,18 @@
 					 V				 V
 ]]
 
-
 -- First lets define the state connectivities
 states = {
 	-- State 1
 	{
 		{name="C1",n1="N1",n2="G",val=10e-12},
+		--{name="C2",n1="G",n2="N2",val=100e-12}	-- This should just give the output result in negative form
 		{name="C2",n1="N2",n2="G",val=100e-12}
 	},
 	-- State 2
 	{
 		{name="C1",n1="N2",n2="G",val=10e-12},
+		--{name="C2",n1="G",n2="N2",val=100e-12}	-- This should just give the output result in negative form
 		{name="C2",n1="N2",n2="G",val=100e-12}
 	}
 }

@@ -14,7 +14,10 @@ else
 	_ENV = M
 end
 
-_VERSION = "1.21.07.01"
+_VERSION = "1.21.07.02"
+
+RELTOL = 0.001
+ABSTOL = 1e-6
 
 
 -- states should be a an array of circuit states
@@ -33,7 +36,14 @@ _VERSION = "1.21.07.01"
 		["node1"] = sig=function	-- a function which is passed the state number, table of all node voltages and the time point n and it should return the voltage value. 
 	}
 ]]
-function sim(states,nodeV, N)
+-- cfg is a table containing the following:
+-- {
+-- 		reltol is the relative tolerance for convergence if each node voltage changes less than reltol times the previous iteration then reltol criteria is satisfied. Default = 0.001.
+-- 		abstol is the absolute tolerance for convergence on each node. Default = 1e-6
+-- }
+function sim(states,nodeV, N,cfg)
+	local reltol = cfg and cfg.reltol or RELTOL
+	local abstol = cfg and cfg.abstol or ABSTOL
 	-- For every state make a list of all nodes
 	local nodes = {}
 	-- For every state we need a lookup table that can map the node to the capacitors connected to it
@@ -95,8 +105,10 @@ function sim(states,nodeV, N)
 		for j = 1,#nds do
 			vnodes[nds[j]] = nodeV[nds[j]] and nodeV[nds[j]](stateNum,vnodes,i) or 0
 		end
+		local relCon 	-- To flag relative convergence is satisfied or not
 		while true do
 			local maxError
+			relCon = true
 			-- Loop through all the nodes
 			for j = 1,#nds do
 				local nodeN = nds[j]
@@ -106,13 +118,17 @@ function sim(states,nodeV, N)
 					for m = 1,#con[nodeN] do	-- Loop through all components connected to this node
 						local Fm = con[nodeN][m].n2 == nodeN and -1 or 1
 						local Nm = con[nodeN][m].n1 == nodeN and con[nodeN][m].n2 or con[nodeN][m].n1
-						num = num + (vi[con[nodeN][m].name]+Fm*vnodes[Nm])*con[nodeN][m].val
-						den = den + Fm*con[nodeN][m].val
+						num = num + (Fm*vi[con[nodeN][m].name]+vnodes[Nm])*con[nodeN][m].val
+						den = den + con[nodeN][m].val
 					end
+					local newV = num/den
 					if not maxError then 
-						maxError = math.abs(vnodes[nodeN]-num/den)
-					elseif math.abs(vnodes[nodeN]-num/den) > maxError then
-						maxError = math.abs(vnodes[nodeN]-num/den)
+						maxError = math.abs(vnodes[nodeN]-newV)
+					elseif math.abs(vnodes[nodeN]-newV) > maxError then
+						maxError = math.abs(vnodes[nodeN]-newV)
+					end
+					if math.abs(newV-vnodes[nodeN]) > reltol*vnodes[nodeN] then
+						relCon = false
 					end
 					vnodes[nodeN]=num/den
 				end
@@ -124,11 +140,14 @@ function sim(states,nodeV, N)
 					if math.abs(newV-vnodes[nds[j]]) > maxError then
 						maxError = math.abs(newV-vnodes[nds[j]])
 					end
+					if math.abs(newV-vnodes[nds[j]]) > reltol*vnodes[nds[j]] then
+						relCon = false
+					end
 					vnodes[nds[j]] = newV
 				end
 			end				
 			-- Check if convergence reached
-			if maxError <  1e-6 then
+			if maxError <  abstol and relCon then
 				break	-- Convergence reached
 			end
 		end		-- Convergence loop
@@ -145,4 +164,31 @@ function sim(states,nodeV, N)
 		end
 	end		-- for i = 1,N do ends here
 	return vout
+end
+
+-- Function to calculate the frequency response of the switched cap circuit
+-- Give input signal in the form A cos(2 pi k n) where k <= 1/2 and n is the sample number
+-- Bode plot can be plotted in decades of k
+-- states is the circuit description in states as described in the sim function above
+-- nodeV is the node voltage description
+-- inp is the input node where the input is applied to the circuit
+-- out is the output node where the output comes from
+-- inik is the initial value of k
+-- fink is the final value of k
+-- ppd is the points per decade of k to be taken
+-- ss is the optional small signal input amplitude added to the output. If not given it is taken as 1.
+function freqResp(states,nodeV,inp,out,inik,fink,ppd,ss)
+	if inik > 0.5 or fink > 0.5 then
+		return nil, "Initial and final values of k should be < 0.5"
+	end
+	if inik >= fink then
+		return nil, "Initial value of k should be less than final value of k"
+	end
+	ss = ss or 1
+	local VOUT = {}	-- To store the VOUT complex signal
+	local VIN = {}	-- To store the VIN complex signal
+	-- First we have to simulate to have teh circuit settle to a steady state
+	-- Then we will simulate it for 10 cycles of the test tone
+	 
+	
 end
