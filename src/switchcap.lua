@@ -3,7 +3,9 @@
 local modname = ...
 local math = math
 local pairs = pairs
+local type = type
 
+local data = require("stat.data")
 local tu = require("tableutils")
 
 local M = {} 
@@ -36,20 +38,29 @@ ABSTOL = 1e-6
 		["node1"] = sig=function	-- a function which is passed the state number, table of all node voltages and the time point n and it should return the voltage value. 
 	}
 ]]
--- cfg is a table containing the following:
+-- N is the number of iterations or sampling intervals the circuit has to be evaluated on. If not given and hook is given then hook will determine when to stop
+-- 			If hook is also not given then N is set to number of states
+-- cfg is an optional table containing the following:
 -- {
 -- 		reltol is the relative tolerance for convergence if each node voltage changes less than reltol times the previous iteration then reltol criteria is satisfied. Default = 0.001.
 -- 		abstol is the absolute tolerance for convergence on each node. Default = 1e-6
 -- }
-function sim(states,nodeV, N,cfg)
+-- hook is an optional function that is called after every cfg.hookNum iterations. if cfg.hookNum is not given then it is called every 10 iterations. The function is passed the current node voltages, the iteration number and all the component voltages table
+--		If hook returns false the simulation ends
+function sim(states, nodeV, N, cfg, hook)
 	local reltol = cfg and cfg.reltol or RELTOL
 	local abstol = cfg and cfg.abstol or ABSTOL
+	local hookNum = cfg and cfg.hookNum or 10
+	if hook and type(hook) ~= "function" then
+		return nil,"The hook argument should be a function."
+	end
 	-- For every state make a list of all nodes
 	local nodes = {}
 	-- For every state we need a lookup table that can map the node to the capacitors connected to it
 	local conn = {}
 	local vi = {}	-- Table to store initial voltages of all the components
-	local vout = {}	-- To store the voltages of every component across all iterations
+	local vcomps = {}	-- To store the voltages of every component across all iterations
+	local vnodes = {}	-- To store the node voltages of the current iteration	
 	for i = 1,#states do
 		conn[i] = {}	-- Connectivity lookup table for this state
 		nodes[i] = {}	-- Nodes list for this state
@@ -72,8 +83,7 @@ function sim(states,nodeV, N,cfg)
 			if i == 1 then
 				-- Gather all the components and set their initial voltages
 				vi[comp.name] = comp.ic or 0
-				vout[comp.name] = {}
-				--vout[comp.name][1] = vi[comp.name]	-- The 1st iteration initial guess is the initial condition
+				vcomps[comp.name] = {}
 			end
 			if not conn[i][comp.n1] then
 				conn[i][comp.n1] = {}
@@ -91,19 +101,21 @@ function sim(states,nodeV, N,cfg)
 			end
 		end		-- for j = 1,#states[i] do ends
 	end		-- for i = 1,#states do ends
-	N = N or #states
+	NI = N or #states
+	local i = 1		-- To track the iteration number
 	local stateNum = 1	-- Start with the 1st state
-	for i = 1,N do 		-- Do it for N iterations
+	while i <= NI do		-- Do it for NI iterations
 		local nds = nodes[stateNum]	-- Node list for this state
 		local con = conn[stateNum]	-- Connectivity map for this state
 		-- Create the initial guess for the node voltages
-		local vnodes = {}
-		-- Initialize everything to 0 
+		vnodes[i] = {}
+		local vNds = vnodes[i]
+		-- Initialize everything to 0
 		for j = 1,#nds do
-			vnodes[nds[j]] = 0
+			vNds[nds[j]] = 0
 		end
-		for j = 1,#nds do
-			vnodes[nds[j]] = nodeV[nds[j]] and nodeV[nds[j]](stateNum,vnodes,i) or 0
+		for k,v in pairs(nodeV) do
+			vNds[k] = v(stateNum,vNds,i)
 		end
 		local relCon 	-- To flag relative convergence is satisfied or not
 		while true do
@@ -112,58 +124,58 @@ function sim(states,nodeV, N,cfg)
 			-- Loop through all the nodes
 			for j = 1,#nds do
 				local nodeN = nds[j]
+				local newV
 				-- For this node evaluate the voltage if it is not forced
 				if not nodeV[nodeN] then
 					local num,den = 0,0
 					for m = 1,#con[nodeN] do	-- Loop through all components connected to this node
 						local Fm = con[nodeN][m].n2 == nodeN and -1 or 1
 						local Nm = con[nodeN][m].n1 == nodeN and con[nodeN][m].n2 or con[nodeN][m].n1
-						num = num + (Fm*vi[con[nodeN][m].name]+vnodes[Nm])*con[nodeN][m].val
+						num = num + (Fm*vi[con[nodeN][m].name]+vNds[Nm])*con[nodeN][m].val
 						den = den + con[nodeN][m].val
 					end
-					local newV = num/den
-					if not maxError then 
-						maxError = math.abs(vnodes[nodeN]-newV)
-					elseif math.abs(vnodes[nodeN]-newV) > maxError then
-						maxError = math.abs(vnodes[nodeN]-newV)
-					end
-					if math.abs(newV-vnodes[nodeN]) > reltol*vnodes[nodeN] then
-						relCon = false
-					end
-					vnodes[nodeN]=num/den
+					newV = num/den
+				else
+					newV = nodeV[nodeN](stateNum,vNds,i)
 				end
+				if not maxError then 
+					maxError = math.abs(vNds[nodeN]-newV)
+				elseif math.abs(vNds[nodeN]-newV) > maxError then
+					maxError = math.abs(vNds[nodeN]-newV)
+				end
+				if math.abs(newV-vNds[nodeN]) > reltol*vNds[nodeN] then
+					relCon = false
+				end
+				vNds[nodeN]=newV
 			end
-			-- Check if any of the nodes applied voltages change as a result of the new calculated values
-			for j = 1,#nds do
-				if nodeV[nds[j]] then
-					local newV = nodeV[nds[j]](stateNum,vnodes,i)
-					if math.abs(newV-vnodes[nds[j]]) > maxError then
-						maxError = math.abs(newV-vnodes[nds[j]])
-					end
-					if math.abs(newV-vnodes[nds[j]]) > reltol*vnodes[nds[j]] then
-						relCon = false
-					end
-					vnodes[nds[j]] = newV
-				end
-			end				
 			-- Check if convergence reached
 			if maxError <  abstol and relCon then
 				break	-- Convergence reached
 			end
 		end		-- Convergence loop
-		-- Now setup vi for the next state and iteration and fill up vout for this iteration
+		-- Now setup vi for the next state and iteration and fill up vcomps for this iteration
 		for k,v in pairs(vi) do
+			-- Get the component structure from the compname k
 			local comp = states[stateNum][tu.inArray(states[stateNum],k,function(v1,v2) return v1.name == v2 end)]
-			vi[k] = vnodes[comp.n1]-vnodes[comp.n2]
-			vout[k][i] = vi[k]
+			vi[k] = vNds[comp.n1]-vNds[comp.n2]
+			vcomps[k][i] = vi[k]
 		end
-		
+		-- Check if Hook needs to be called
+		if hook and i%hookNum == 0 then
+			if not hook(vNds,i,vcomps) then
+				break
+			end
+		end
 		stateNum = stateNum + 1
 		if stateNum > #states then
 			stateNum = 1
 		end
-	end		-- for i = 1,N do ends here
-	return vout
+		if not N and hook then
+			NI = NI + 1	-- So that the while condition will not be false
+		end
+		i = i + 1
+	end		-- while i <= NI do ends here
+	return vcomps, vnodes
 end
 
 -- Function to calculate the frequency response of the switched cap circuit
@@ -171,13 +183,14 @@ end
 -- Bode plot can be plotted in decades of k
 -- states is the circuit description in states as described in the sim function above
 -- nodeV is the node voltage description
--- inp is the input node where the input is applied to the circuit
+-- inp is the input node where the input is applied to the circuit - if inp is not in the nodeV mapping then the default value is set to 0
 -- out is the output node where the output comes from
+-- Nsettle is the number of states to sample for the circuit to settle to steady state
 -- inik is the initial value of k
 -- fink is the final value of k
 -- ppd is the points per decade of k to be taken
 -- ss is the optional small signal input amplitude added to the output. If not given it is taken as 1.
-function freqResp(states,nodeV,inp,out,inik,fink,ppd,ss)
+function freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ss)
 	if inik > 0.5 or fink > 0.5 then
 		return nil, "Initial and final values of k should be < 0.5"
 	end
@@ -185,10 +198,140 @@ function freqResp(states,nodeV,inp,out,inik,fink,ppd,ss)
 		return nil, "Initial value of k should be less than final value of k"
 	end
 	ss = ss or 1
+	-- All states should have a path to node out from a node defined in nodeV through components defined in that state
+	local paths = {}
+	local function compsOnNode(stateNum,node)
+		local comps = {}
+		for i = 1,#states[stateNum] do
+			if states[stateNum][i].n1 == node or states[stateNum][i].n2 == node then
+				comps[#comps + 1] = states[stateNum][i]
+			end
+		end
+		return comps
+	end
+	local function nextStep(stateNum,nodeList,compList)
+		local currNode = nodeList[#nodeList]
+		-- Find all components connected to this node
+		local comps = compsOnNode(stateNum,currNode)
+		local nextNode 
+		for i = 1,#comps do
+			if comps[i].n1 == currNode then 
+				nextNode = comps[i].n2
+			else
+				nextNode = comps[i].n1
+			end
+			if nextNode == out then
+				-- Found the end node
+				nodeList[#nodeList + 1] = out
+				compList[#compList + 1] = comps[i]
+				return true
+			end
+			if not tu.inArray(nodeList,nextNode) then
+				-- Recurse into this node as a step
+				nodeList[#nodeList + 1] = nextNode
+				compList[#compList + 1] = comps[i]
+				if nextStep(stateNum,nodeList,compList) then
+					return true
+				end
+				-- Did not find path, reset nodeList and compList
+				nodeList[#nodeList] = nil
+				compList[#compList] = nil
+			end
+		end
+		return false	-- Not found path from the current node
+	end
+	for i = 1,#states do
+		paths[i] = {	-- To store the sequence of components and the multiplying factors and starting node
+			--start = starting node name,
+			--[1] = {1st component name,1 or -1} depending on how component is connected
+			--[2] = same as 1st component structure but second component in path
+			--..
+			--..
+		}
+		local found
+		for k in pairs(nodeV) do
+			-- From node k see if you can find a path to node out in state i
+			local nodeList = {k}
+			local compList = {}
+			if nextStep(i,nodeList,compList) then
+				found = true
+				-- Setup the path
+				paths[i].start = k
+				local currNode = k
+				for j = 1,#compList do
+					local mul = compList[j].n1 == currNode and -1 or 1
+					local currNode = compList[j].n1 == currNode and compList[j].n2 or compList[j].n1
+					paths[i][j] = {compList[j].name,mul}
+				end
+				break
+			end
+		end
+		if not found then
+			return nil, "Could not find any path from a defined node to the output node for state "..i
+		end
+	end
 	local VOUT = {}	-- To store the VOUT complex signal
 	local VIN = {}	-- To store the VIN complex signal
-	-- First we have to simulate to have teh circuit settle to a steady state
-	-- Then we will simulate it for 10 cycles of the test tone
-	 
+	-- Lets create the input generation function wrapper
+	local k		-- frequency of the input tone
+	-- Set k such that 1/k is an integer so that the waveforms are 1/k periodic 
+	-- i.e. 2*pi*k*n = 2*pi*k(n+1/k)
+	-- so if 1/k is integer the discrete signal will be periodic after 1/k samples
+	local inpS = nodeV[inp] or function() return 0 end
+	local function inpGen(stateNum,vnodes,i)
+		return inpS(stateNum,vnodes,i) + ss*math.cos(2*math.pi*k*i)		-- Because cos gives the right signal for k = 1/2
+	end
+	nodeV[inp] = inpGen
+
+	local inikd = inik	-- Initial k for the decade
 	
+	-- Now start the loop to go through all the frequencies
+	while inikd <= fink do
+		k = inikd
+		-- Make 1/k integer
+		k = 1/(math.floor(1/k+0.5))
+		local kmul = 10^(1/ppd)	-- Multiplication factor to get the next frequency for plotting 
+		
+		-- Loop to do the decade from inikd to inikd*10
+		while k <= inikd*10 do
+			-- First we have to simulate to have the circuit settle to a steady state
+			-- Then we will simulate it for 10 cycles of the test tone
+			local N = Nsettle + math.floor(10/k)
+			local vcomps,vnodes = sc.sim(states,nodeV,N)
+			-- Get the voltage waveforms for inp and out from Nsettle + 1 to N
+			local vout = {}
+			local vinp = {}
+			local stateNum = Nsettle%(#states)+1
+			for i = Nsettle+1,N do
+				local ind = i-Nsettle
+				-- Add the voltage of the starting node
+				local vo = vnodes[i][paths[stateNum].start]
+				for j = 1,#paths[stateNum] do
+					vo = vo + vcomps[paths[stateNum][j][1]][i]*paths[stateNum][j][2]
+				end
+				vout[i-Nsettle] = vo
+				vinp[i-Nsettle] = vnodes[i][inp]
+			end
+			-- Now we have the input and output discrete sample waveform in vout and vinp arrays
+			-- Now lets get the Fourier coefficient for the frequency 2*pi*k
+			local vore = vout[1]*math.cos(2*math.pi*k)
+			local voim = vout[1]*math.sin(2*math.pi*k)
+			local vire = vinp[1]*math.cos(2*math.pi*k)
+			local viim = vinp[1]*math.sin(2*math.pi*k)
+			for i = 2,#vout do
+				vore = data.arMeanS(vore,i-1,vout[i]*math.cos(2*math.pi*k*i))
+				voim = data.arMeanS(voim,i-1,vout[i]*math.sin(2*math.pi*k*i))
+				vire = data.arMeanS(vire,i-1,vinp[i]*math.cos(2*math.pi*k*i))
+				viim = data.arMeanS(viim,i-1,vinp[i]*math.sin(2*math.pi*k*i))
+			end
+			voim = voim * (-1)
+			viim = viim * (-1)
+			VOUT[#VOUT + 1] = {k,vore,voim}
+			VIN[#VIN + 1] = {k,vire,viim}
+			k = k*kmul
+			-- Make 1/k integer
+			k = 1/(math.floor(1/k+0.5))
+		end		-- while k <= inikd*10 do
+	end		-- while inikd <= fink do ends here
+	return VOUT,VIN
 end
