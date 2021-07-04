@@ -44,7 +44,7 @@ states = {
 -- Now lets create the node voltage table
 nodeV = {
 	["N1"] = function(stateNum,vnodes,n)
-		return 1	-- Just a unit step input
+		return 0	-- Just a unit step input
 	end,
 	["G"] = function(stateNum,vnodes,n)
 		return 0	-- Ground connection

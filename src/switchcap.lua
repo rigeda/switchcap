@@ -5,6 +5,7 @@ local math = math
 local pairs = pairs
 local type = type
 
+require("LuaMath")
 local data = require("stat.data")
 local tu = require("tableutils")
 
@@ -16,7 +17,7 @@ else
 	_ENV = M
 end
 
-_VERSION = "1.21.07.02"
+_VERSION = "1.21.07.03"
 
 RELTOL = 0.001
 ABSTOL = 1e-6
@@ -143,7 +144,7 @@ function sim(states, nodeV, N, cfg, hook)
 				elseif math.abs(vNds[nodeN]-newV) > maxError then
 					maxError = math.abs(vNds[nodeN]-newV)
 				end
-				if math.abs(newV-vNds[nodeN]) > reltol*vNds[nodeN] then
+				if math.abs(newV-vNds[nodeN]) > reltol*math.abs(vNds[nodeN]) then
 					relCon = false
 				end
 				vNds[nodeN]=newV
@@ -190,7 +191,8 @@ end
 -- fink is the final value of k
 -- ppd is the points per decade of k to be taken
 -- ss is the optional small signal input amplitude added to the output. If not given it is taken as 1.
-function freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ss)
+-- statfunc if given then it is called with progress
+function freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ss, statfunc)
 	if inik > 0.5 or fink > 0.5 then
 		return nil, "Initial and final values of k should be < 0.5"
 	end
@@ -284,20 +286,27 @@ function freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ss)
 	nodeV[inp] = inpGen
 
 	local inikd = inik	-- Initial k for the decade
-	
+	local doStatus
+	if statfunc and type(statfunc) == "function" then
+		doStatus = true
+		statfunc("Do frequency sweep for k="..inik.." to k="..fink)
+	end
 	-- Now start the loop to go through all the frequencies
 	while inikd <= fink do
 		k = inikd
 		-- Make 1/k integer
 		k = 1/(math.floor(1/k+0.5))
 		local kmul = 10^(1/ppd)	-- Multiplication factor to get the next frequency for plotting 
-		
+		_ = doStatus and statfunc("Start Next Decade")
 		-- Loop to do the decade from inikd to inikd*10
-		while k <= inikd*10 do
+		while k < inikd*10 do
+			if doStatus then
+				statfunc("Simulate for k="..k.." "..kmul.." "..inikd)
+			end
 			-- First we have to simulate to have the circuit settle to a steady state
 			-- Then we will simulate it for 10 cycles of the test tone
 			local N = Nsettle + math.floor(10/k)
-			local vcomps,vnodes = sc.sim(states,nodeV,N)
+			local vcomps,vnodes = sim(states,nodeV,N)
 			-- Get the voltage waveforms for inp and out from Nsettle + 1 to N
 			local vout = {}
 			local vinp = {}
@@ -311,6 +320,10 @@ function freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ss)
 				end
 				vout[i-Nsettle] = vo
 				vinp[i-Nsettle] = vnodes[i][inp]
+				stateNum = stateNum + 1
+				if stateNum > #states then
+					stateNum = 1
+				end
 			end
 			-- Now we have the input and output discrete sample waveform in vout and vinp arrays
 			-- Now lets get the Fourier coefficient for the frequency 2*pi*k
@@ -326,12 +339,30 @@ function freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ss)
 			end
 			voim = voim * (-1)
 			viim = viim * (-1)
-			VOUT[#VOUT + 1] = {k,vore,voim}
-			VIN[#VIN + 1] = {k,vire,viim}
+			-- Multiply with 2 since it is a 2 sided spectrum so take powers from both sides
+			VOUT[#VOUT + 1] = {k,2*vore,2*voim}
+			VIN[#VIN + 1] = {k,2*vire,2*viim}
+			local prek = k
 			k = k*kmul
 			-- Make 1/k integer
 			k = 1/(math.floor(1/k+0.5))
+			if k == prek then
+				break
+			end
 		end		-- while k <= inikd*10 do
+		inikd = inikd*10
 	end		-- while inikd <= fink do ends here
-	return VOUT,VIN
+	-- Calculate the Magnitude and the phase of the signal here
+	local MAG = {}
+	local PHASE = {}
+	for i = 1,#VOUT do
+		local v = VOUT[i]
+		local vin = VIN[i]
+		local simMag = math.sqrt((v[2]^2+v[3]^2)/(vin[2]^2+vin[3]^2))
+		local simPhase = 180/math.pi*(math.atan2(v[3],v[2])-math.atan2(vin[3],vin[2]))
+		if simPhase > 0 then simPhase = simPhase-360 end
+		MAG[#MAG + 1] = {v[1],simMag}
+		PHASE[#PHASE + 1] = {v[1],simPhase}
+	end	
+	return MAG,PHASE,VOUT,VIN
 end
