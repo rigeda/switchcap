@@ -17,7 +17,7 @@ else
 	_ENV = M
 end
 
-_VERSION = "1.21.07.03"
+_VERSION = "1.21.07.05"
 
 RELTOL = 0.001
 ABSTOL = 1e-6
@@ -116,7 +116,7 @@ function sim(states, nodeV, N, cfg, hook)
 			vNds[nds[j]] = 0
 		end
 		for k,v in pairs(nodeV) do
-			vNds[k] = v(stateNum,vNds,i)
+			vNds[k] = v(stateNum,vnodes,i)
 		end
 		local relCon 	-- To flag relative convergence is satisfied or not
 		while true do
@@ -125,7 +125,7 @@ function sim(states, nodeV, N, cfg, hook)
 			-- Loop through all the nodes
 			for j = 1,#nds do
 				local nodeN = nds[j]
-				local newV
+				local newV,vgn
 				-- For this node evaluate the voltage if it is not forced
 				if not nodeV[nodeN] then
 					local num,den = 0,0
@@ -137,7 +137,34 @@ function sim(states, nodeV, N, cfg, hook)
 					end
 					newV = num/den
 				else
-					newV = nodeV[nodeN](stateNum,vNds,i)
+					newV,vgn = nodeV[nodeN](stateNum,vnodes,i)
+					if vgn then
+						-- Use the virtual ground equation to calculate voltage of node vgn
+						local chgpre,chgpost,chgother,cvg = 0,0,0,0
+						for m = 1,#con[nodeN] do	-- Loop through all components connected to this node
+							local comp = con[nodeN][m]
+							local Fm = comp.n2 == nodeN and -1 or 1
+							local Nm = comp.n1 == nodeN and comp.n2 or comp.n1
+							if comp.n1 == vgn or comp.n2 == vgn then
+								-- This cap is connected to the node controlling the virtual ground
+								cvg = cvg + comp.val
+							else
+								chgother = chgother + vNds[Nm]*comp.val
+							end
+							chgpost = chgpost + comp.val
+							chgpre = chgpre + Fm*vi[comp.name]*comp.val
+						end
+						local result = (chgpost*newV-chgpre-chgother)/cvg
+						if not maxError then 
+							maxError = math.abs(vNds[vgn]-result)
+						elseif math.abs(vNds[vgn]-result) > maxError then
+							maxError = math.abs(vNds[vgn]-result)
+						end
+						if math.abs(result-vNds[vgn]) > reltol*math.abs(vNds[vgn]) then
+							relCon = false
+						end
+						vNds[vgn] = result
+					end
 				end
 				if not maxError then 
 					maxError = math.abs(vNds[nodeN]-newV)
@@ -148,6 +175,17 @@ function sim(states, nodeV, N, cfg, hook)
 					relCon = false
 				end
 				vNds[nodeN]=newV
+			end
+			-- Recalculate the forved voltages in case they changes
+			for k,v in pairs(nodeV) do
+				newV = v(stateNum,vnodes,i)
+				if math.abs(vNds[k]-newV) > maxError then
+					maxError = math.abs(vNds[k]-newV)
+				end
+				if math.abs(newV-vNds[k]) > reltol*math.abs(vNds[k]) then
+					relCon = false
+				end
+				vNds[k]=newV
 			end
 			-- Check if convergence reached
 			if maxError <  abstol and relCon then
