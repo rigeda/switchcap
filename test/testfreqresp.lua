@@ -1,5 +1,5 @@
 -- To test the switch cap simulator frequency response function for the simple circuit below:
-
+-- In this circuit the sampling is done by interleaving the clock so each state is a sample and we will run the simulator in simMode=2
 --[[
               (1)           (2)
 	Vin o-----/ -----*------/ ----*--*-----o Vout
@@ -91,7 +91,7 @@ p:Show()
 io.read()
 ]]
 
-mag,phase = sc.freqResp(states,nodeV,"N1","N2",100,0.001,0.5,10,1,function(msg) print(msg) end)
+mag,phase = sc.freqResp(states,nodeV,"N1","N2",100,0.001,0.5,10,1,function(msg) print(msg) end,{simMode=2})
 Ci = 10e-12
 Cf = 100e-12
 tf = function(z)

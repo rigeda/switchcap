@@ -1,4 +1,4 @@
--- To test the switch cap simulator frequency response function for the simple circuit below:
+-- To test the switch cap simulator frequency response function for the simple C1rcuit below:
 
 --[[
 
@@ -63,7 +63,7 @@ nodeV = {
 		return 0	-- Ground connection
 	end,
 	["N3"] = function(stateNum,vnodes,n)
-		return vnodes["N3"]
+		return vnodes[#vnodes]["N3"]	-- Leave the N3 voltage unchanged by returning what is already calculated by the simulator
 	end,
 	["N2"] = function(stateNum,vnodes,n)
 		return 0,"N3"	-- Set its value as 0 through virtual ground controlled by N3
@@ -74,48 +74,34 @@ nodeV = {
 -- 0, 0.091, 0.091, 0.1736, 0.1736, 0.2487, 0.2487, 0.317, 0.317, 0.379, 0.379, ...
 
 sc = require("switchcap")
+
+
+C1 = 10e-12
+C2 = 100e-12
 --[[
-data = require("stat.data")
-plot = require("lua-plot")
-vout = sc.sim(states,nodeV,50)
-y = {}
-local vore = vout.C2[1]*math.cos(2*math.pi*k)
-local voim = vout.C2[1]*math.sin(2*math.pi*k)
-for i = 2,#vout.C2 do
-	vore = data.arMeanS(vore,i-1,vout.C2[i]*math.cos(2*math.pi*k*i))
-	voim = data.arMeanS(voim,i-1,vout.C2[i]*math.sin(2*math.pi*k*i))
+-- If each state is considered a sampling period we have the following transfer function. Here (simMode=2)
+tf = function(z)
+	return z/(1-z^2)*C1/C2
 end
-voim = voim*-2
-vore = 2*vore
-
--- Print the vout voltages
-for k,v in pairs(vout.C2) do
-	y[#y+1] = v
-	--print(k,v)
-end
-
-print("MAG=",math.sqrt(vore^2+voim^2))
-
-p = plot.plot({})
-p:AddSeries(y,nil,{DS_MODE="MARK",DS_MARKSTYLE="CIRCLE",DS_MARKSIZE=3})
-
-p:Show()
-
-io.read()
+-- Note in this case the sampling frequency effectively becomes fs/2 since we are sampling after 2 states so we will 
+-- simulate to fs/4 i.e. k = (fs/4)/fs = 0.25
+mag,phase = sc.freqResp(states,nodeV,"N1","N3",100,0.0025,0.25,10,1,function(msg) print(msg) end,{simMode=2})
 ]]
 
-mag,phase = sc.freqResp(states,nodeV,"N1","N3",100,0.001,0.5,10,1,function(msg) print(msg) end)
-Ci = 10e-12
-Cf = 100e-12
+-- If each state is considered a sampling period we have the following transfer function. Here (simMode=1)
 tf = function(z)
-	return z/(1-z^2)*Ci/Cf
+	return 1/(1-z)*C1/C2
 end
+
+mag,phase = sc.freqResp(states,nodeV,"N1","N3",100,0.001,0.5,10,1,function(msg) print(msg) end,{simMode=1})
+
 require("complex")
 
 
 -- Calculate the magnitude and phase to compare
 cmag = {}
 cphase = {}
+print("COMPARISON:")
 for i = 1,#mag do
 	res = tf(math.exp(math.i*2*math.pi*mag[i][1]))
 	calMag = 20*math.log(math.sqrt(res:real()^2+res:imag()^2),10)
@@ -123,6 +109,7 @@ for i = 1,#mag do
 	mag[i][2] = 20*math.log(mag[i][2],10)
 	cmag[#cmag + 1] = {mag[i][1],calMag}
 	cphase[#cphase + 1] = {mag[i][1],calPhase}
+	print(mag[i][1],calMag,calPhase,mag[i][2],phase[i][2])
 end
 
 -- Plot the frequency response

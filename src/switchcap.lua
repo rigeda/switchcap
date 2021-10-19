@@ -17,7 +17,7 @@ else
 	_ENV = M
 end
 
-_VERSION = "1.21.09.28"
+_VERSION = "1.21.10.17"
 
 RELTOL = 0.001
 ABSTOL = 1e-6
@@ -32,26 +32,68 @@ ABSTOL = 1e-6
 		{name = "C1", n1 = "node1", n2 = "node2",val=10e-12[,ic=2]},	-- Capacitor definitions and node connectivity
 	}
 ]]
--- The program will evaluate the 1st state cap voltages, then the next and then loop for N iterations
+-- The program will evaluate the 1st state cap voltages, then the next and then loop for N periods
 -- nodeV is an mapping containing input signals with the following format
 --[[
 	{
-		["node1"] = sig=function	-- a function which is passed the state number, table of all node voltages and the time point n and it should return the voltage value. 
+		["node1"] = sig(=function)	-- a function which is passed the state number, table of all node voltages and the time point n and it should return the voltage value. 
+									-- Note that if simMode=1 then n can be fractional given as n = (iteration+#states-1)/#states otherwise it is just iteration
 	}
 ]]
--- N is the number of iterations or sampling intervals the circuit has to be evaluated on. If not given and hook is given then hook will determine when to stop
+-- N is the number of state iterations the circuit has to be evaluated on. Note this is not the sampling interval but the number of states the circuit has to switch for the simulation. If not given and hook is given then hook will determine when to stop
 -- 			If hook is also not given then N is set to number of states
 -- cfg is an optional table containing the following:
 -- {
 -- 		reltol is the relative tolerance for convergence if each node voltage changes less than reltol times the previous iteration then reltol criteria is satisfied. Default = 0.001.
 -- 		abstol is the absolute tolerance for convergence on each node. Default = 1e-6
+--		hookNum hookNum iterations the hook function if given is called (Default = 10)
+--		simMode is a 1 or 2 (Default = 1) When simMode = 1 then all the states are taken tobepart of a single sampling clock.
+--				When simMode == 2 then each state is taken to be a separate sampling clock
+--				The simMode is only important when doing sim is when generating the sample number n when calling the node voltage functions defined in nodeV
+--				if simMode == 1 then n = (iteration+#states-1)/#states otherwise it is just iteration
+--				Note that the return values arrays are indexed with iteration in both cases to provide all the info
 -- }
 -- hook is an optional function that is called after every cfg.hookNum iterations. if cfg.hookNum is not given then it is called every 10 iterations. The function is passed the current node voltages, the iteration number and all the component voltages table
 --		If hook returns false the simulation ends
+
+-- Returns:
+-- vcomps - A structure containing voltages across all the components for all the iterations. Structure looks like:
+--[[
+		{
+			[comp name] = {
+				[1] = Voltage,
+				[2] = Voltage,
+				...
+				...
+			},
+			...
+			...
+		}
+]]
+-- vnodes - A structure containing voltages across all the nodes for all the iterations. Structure looks like:
+--[[
+		{
+			[1]= {
+				[Node 1 Name] = Voltage,
+				[Node 2 Name] = Voltage,
+				...
+				...
+			},
+			[2] = {
+				[Node 1 Name] = Voltage,
+				[Node 2 Name] = Voltage,
+				...
+				...
+			},
+			...
+			...
+		}
+]]
 function sim(states, nodeV, N, cfg, hook)
 	local reltol = cfg and cfg.reltol or RELTOL
 	local abstol = cfg and cfg.abstol or ABSTOL
 	local hookNum = cfg and cfg.hookNum or 10
+	local simMode = cfg and cfg.simMode == 2 and 2 or 1
 	if hook and type(hook) ~= "function" then
 		return nil,"The hook argument should be a function."
 	end
@@ -103,7 +145,7 @@ function sim(states, nodeV, N, cfg, hook)
 		end		-- for j = 1,#states[i] do ends
 	end		-- for i = 1,#states do ends
 	NI = N or #states
-	local i = 1		-- To track the iteration number
+	local i = 1		-- To track the period number
 	local stateNum = 1	-- Start with the 1st state
 	while i <= NI do		-- Do it for NI iterations
 		local nds = nodes[stateNum]	-- Node list for this state
@@ -115,8 +157,14 @@ function sim(states, nodeV, N, cfg, hook)
 		for j = 1,#nds do
 			vNds[nds[j]] = 0
 		end
+		local period
+		if simMode == 1 then
+			period = (i+#states-1)/#states
+		else
+			period = i
+		end
 		for k,v in pairs(nodeV) do
-			vNds[k] = v(stateNum,vnodes,i)
+			vNds[k] = v(stateNum,vnodes,period)
 		end
 		local relCon 	-- To flag relative convergence is satisfied or not
 		while true do
@@ -137,7 +185,12 @@ function sim(states, nodeV, N, cfg, hook)
 					end
 					newV = num/den
 				else
-					newV,vgn = nodeV[nodeN](stateNum,vnodes,i)
+					if simMode == 1 then
+						period = (i+#states-1)/#states
+					else
+						period = i
+					end
+					newV,vgn = nodeV[nodeN](stateNum,vnodes,period)
 					if vgn then
 						-- Use the virtual ground equation to calculate voltage of node vgn
 						local chgpre,chgpost,chgother,cvg = 0,0,0,0
@@ -178,7 +231,12 @@ function sim(states, nodeV, N, cfg, hook)
 			end
 			-- Recalculate the forved voltages in case they changes
 			for k,v in pairs(nodeV) do
-				newV = v(stateNum,vnodes,i)
+				if simMode == 1 then
+					period = (i+#states-1)/#states
+				else
+					period = i
+				end
+				newV = v(stateNum,vnodes,period)
 				if math.abs(vNds[k]-newV) > maxError then
 					maxError = math.abs(vNds[k]-newV)
 				end
@@ -218,19 +276,20 @@ function sim(states, nodeV, N, cfg, hook)
 end
 
 -- Function to calculate the frequency response of the switched cap circuit
--- Give input signal in the form A cos(2 pi k n) where k <= 1/2 and n is the sample number
+-- Give input signal in the form A cos(2 pi k n) where k <= 1/2 (k=f/fs for sampled systems with sampling frequency fs) and n is the sample number
 -- Bode plot can be plotted in decades of k
 -- states is the circuit description in states as described in the sim function above
 -- nodeV is the node voltage description
 -- inp is the input node where the input is applied to the circuit - if inp is not in the nodeV mapping then the default value is set to 0
 -- out is the output node where the output comes from
--- Nsettle is the number of states to sample for the circuit to settle to steady state
+-- Nsettle is the number of states to sample for the circuit to settle to steady state. Note this is not the time period.
 -- inik is the initial value of k
 -- fink is the final value of k
 -- ppd is the points per decade of k to be taken
 -- ss is the optional small signal input amplitude added to the output. If not given it is taken as 1.
 -- statfunc if given then it is called with progress
-function freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ss, statfunc)
+-- cfg is the configuration array as described in the sim function
+function freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ss, statfunc,cfg)
 	if inik > 0.5 or fink > 0.5 then
 		return nil, "Initial and final values of k should be < 0.5"
 	end
@@ -238,6 +297,8 @@ function freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ss, statfun
 		return nil, "Initial value of k should be less than final value of k"
 	end
 	ss = ss or 1
+	local simMode = cfg and cfg.simMode == 2 and 2 or 1
+	--[[
 	-- All states should have a path to node out from a node defined in nodeV through components defined in that state
 	local paths = {}
 	local function compsOnNode(stateNum,node)
@@ -310,6 +371,7 @@ function freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ss, statfun
 			return nil, "Could not find any path from a defined node to the output node for state "..i
 		end
 	end
+	]]
 	local VOUT = {}	-- To store the VOUT complex signal
 	local VIN = {}	-- To store the VIN complex signal
 	-- Lets create the input generation function wrapper
@@ -318,6 +380,7 @@ function freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ss, statfun
 	-- i.e. 2*pi*k*n = 2*pi*k(n+1/k)
 	-- so if 1/k is integer the discrete signal will be periodic after 1/k samples
 	local inpS = nodeV[inp] or function() return 0 end
+	
 	local function inpGen(stateNum,vnodes,i)
 		return inpS(stateNum,vnodes,i) + ss*math.cos(2*math.pi*k*i)		-- Because cos gives the right signal for k = 1/2
 	end
@@ -343,21 +406,28 @@ function freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ss, statfun
 			end
 			-- First we have to simulate to have the circuit settle to a steady state
 			-- Then we will simulate it for 10 cycles of the test tone
-			local N = Nsettle + math.floor(10/k)
-			local vcomps,vnodes = sim(states,nodeV,N)
+			local N 
+			if simMode == 1 then
+				N = Nsettle + math.floor(10/k)*(#states)	-- If all states constitute 1 period then for each period we need #states to be evaluated
+			else
+				N = Nsettle + math.floor(10/k)
+			end
+			local vcomps,vnodes = sim(states,nodeV,N,cfg)
 			-- Get the voltage waveforms for inp and out from Nsettle + 1 to N
 			local vout = {}
 			local vinp = {}
 			local stateNum = Nsettle%(#states)+1
 			for i = Nsettle+1,N do
 				local ind = i-Nsettle
+				--[=[
 				-- Add the voltage of the starting node
 				local vo = vnodes[i][paths[stateNum].start]
 				for j = 1,#paths[stateNum] do
 					vo = vo + vcomps[paths[stateNum][j][1]][i]*paths[stateNum][j][2]
 				end
-				vout[i-Nsettle] = vo
-				vinp[i-Nsettle] = vnodes[i][inp]
+				]=]
+				vout[ind] = vnodes[i][out] --vo
+				vinp[ind] = vnodes[i][inp]
 				stateNum = stateNum + 1
 				if stateNum > #states then
 					stateNum = 1
@@ -369,11 +439,16 @@ function freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ss, statfun
 			local voim = vout[1]*math.sin(2*math.pi*k)
 			local vire = vinp[1]*math.cos(2*math.pi*k)
 			local viim = vinp[1]*math.sin(2*math.pi*k)
-			for i = 2,#vout do
-				vore = data.arMeanS(vore,i-1,vout[i]*math.cos(2*math.pi*k*i))
-				voim = data.arMeanS(voim,i-1,vout[i]*math.sin(2*math.pi*k*i))
-				vire = data.arMeanS(vire,i-1,vinp[i]*math.cos(2*math.pi*k*i))
-				viim = data.arMeanS(viim,i-1,vinp[i]*math.sin(2*math.pi*k*i))
+			local step = 1
+			if simMode == 1 then
+				step = #states 
+			end
+			for i = 1+step,#vout,step do
+				local n = ((i-1)/step + 1)
+				vore = data.arMeanS(vore,n-1,vout[i]*math.cos(2*math.pi*k*n))
+				voim = data.arMeanS(voim,n-1,vout[i]*math.sin(2*math.pi*k*n))
+				vire = data.arMeanS(vire,n-1,vinp[i]*math.cos(2*math.pi*k*n))
+				viim = data.arMeanS(viim,n-1,vinp[i]*math.sin(2*math.pi*k*n))
 			end
 			voim = voim * (-1)
 			viim = viim * (-1)
@@ -384,7 +459,7 @@ function freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ss, statfun
 			k = k*kmul
 			-- Make 1/k integer
 			k = 1/(math.floor(1/k+0.5))
-			if k == prek then
+			if k == prek or k > fink then
 				break
 			end
 		end		-- while k <= inikd*10 do
@@ -397,8 +472,8 @@ function freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ss, statfun
 		local v = VOUT[i]
 		local vin = VIN[i]
 		local simMag = math.sqrt((v[2]^2+v[3]^2)/(vin[2]^2+vin[3]^2))
-		local simPhase = 180/math.pi*(math.atan2(v[3],v[2])-math.atan2(vin[3],vin[2]))
-		if simPhase > 0 then simPhase = simPhase-360 end
+		local simPhase = ((180/math.pi*(math.atan2(v[3],v[2])-math.atan2(vin[3],vin[2])))+180)%360-180
+		--if simPhase > 0 then simPhase = simPhase-360 end
 		MAG[#MAG + 1] = {v[1],simMag}
 		PHASE[#PHASE + 1] = {v[1],simPhase}
 	end	

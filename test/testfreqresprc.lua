@@ -1,4 +1,4 @@
--- To test the switch cap simulator frequency response function for the simple circuit below:
+-- To test the switch cap simulator frequency response function for the simple C1rcuit below:
 
 --[[
               (1)           (2)
@@ -61,45 +61,15 @@ for k,v in pairs(vout.C2) do
 	print(k,v)
 end
 
---[[
-data = require("stat.data")
-plot = require("lua-plot")
-vout = sc.sim(states,nodeV,200)
-y = {}
-local vore = vout.C2[101]*math.cos(2*math.pi*k)
-local voim = vout.C2[101]*math.sin(2*math.pi*k)
-for i = 102,#vout.C2 do
-	vore = data.arMeanS(vore,i-101,vout.C2[i]*math.cos(2*math.pi*k*i))
-	voim = data.arMeanS(voim,i-101,vout.C2[i]*math.sin(2*math.pi*k*i))
-end
-voim = voim*-2
-vore = 2*vore
-
--- Print the vout voltages
-for k,v in pairs(vout.C2) do
-	y[#y+1] = v
-	print(k,v)
-end
-
-print("MAG=",math.sqrt(vore^2+voim^2))
-
-p = plot.plot({})
-p:AddSeries(y,nil,{DS_MODE="MARKSTEM",DS_MARKSTYLE="CIRCLE",DS_MARKSIZE=3})
-
-p:Show()
-
-io.read()
-]]
-
-mag,phase = sc.freqResp(states,nodeV,"N1","N2",100,0.001,0.5,10,1,function(msg) print(msg) end)
-Ci = 10e-12
-Cf = 100e-12
+mag,phase = sc.freqResp(states,nodeV,"N1","N2",200,0.001,0.5,10,1,function(msg) print(msg) end)
+C1 = 10e-12
+C2 = 100e-12
 tf = function(z)
-	return Ci/((Cf+Ci)*z-Cf)
+	return C1/((C2+C1)*z-C2)
 end
 require("complex")
 
-pole=1/(2*math.pi)*math.log(Cf/(Cf+Ci))
+pole=1/(2*math.pi)*math.log(C2/(C2+C1))
 print("Calculated Pole location: "..pole)
 
 -- Calculate the magnitude and phase to compare
@@ -109,12 +79,16 @@ for i = 1,#mag do
 	res = tf(math.exp(math.i*2*math.pi*mag[i][1]))
 	calMag = 20*math.log(math.sqrt(res:real()^2+res:imag()^2),10)
 	calPhase = 180/math.pi*math.atan2(res:imag(),res:real())
+	if mag[i][2] == 0 then
+		mag[i][2] = 1e-9
+	end
 	mag[i][2] = 20*math.log(mag[i][2],10)
 	cmag[#cmag + 1] = {mag[i][1],calMag}
 	cphase[#cphase + 1] = {mag[i][1],calPhase}
 end
-
+require("LuaMath")
 -- Plot the frequency response
+print("Create Magnitude and phase plots")
 lp = require("lua-plot")
 local magPlot = lp.plot {
 	TITLE = "Magnitude", 
@@ -132,7 +106,9 @@ local phasePlot = lp.plot {
 	AXS_XSCALE="LOG10", 
 	--AXS_BOUNDS={fstart, phasemin-10,VOUT[#VOUT][1],phasemax+10}
 }
+print("Add data to magnitude plot")
 magPlot:AddSeries(mag)
+print("Add data to phase plot")
 phasePlot:AddSeries(phase)
 
 magPlot:Show()
