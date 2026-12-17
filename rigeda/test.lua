@@ -213,6 +213,25 @@ check(#texts > 0 and texts[#texts]:find("^transient: period"),"its progress: "..
 local bga
 local ja = SC.start("ac",sch,function(r2) bga = r2 end)
 check(ja and rigeda.jobs.wait(ja,120) and bga and #bga:plot("ac"):get("N5") == #v,"the background AC analysis")
+-- the MCP server's simulate_switchcap (rigeda's mcpserver plugin): answers later, and get_signal reads the results
+do
+	local json = require("dkjson")
+	local M = dofile(RIGEDA.."/plugins/mcpserver/init.lua")
+	M.noAutoStart = true
+	M.init(rigeda,{token = string.rep("a",32),adminToken = string.rep("b",32),port = 0})
+	rigeda.plugins.loaded.switchcap = SC
+	local later = M.call("simulate_switchcap",{analysis = "tran"})
+	local r1 = later and later.wait and later:wait()
+	local t1 = r1 and r1.content and r1.content[1].text or ""
+	check(r1 and not r1.isError and t1:find('"kind":"tran"',1,true),"MCP simulate_switchcap: "..t1:sub(1,80))
+	local sig = M.call("get_signal",{name = "N5",maxPoints = 10})
+	local st = sig and sig.content and json.decode(sig.content[1].text)
+	check(st and st.plot == "tran" and st.points > 100,"MCP get_signal reads the switchcap results")
+	local bad = M.call("simulate_switchcap",{analysis = "noise"})
+	check(bad and bad.isError,"MCP: an unknown analysis is refused")
+	rigeda.plugins.loaded.switchcap = nil
+	M.stop()
+end
 -- one command: every analysis the schematic has (here SCAC and SCTRAN), in one job
 check(table.concat(SC.kinds(sch),",") == "ac,tran","the analyses of the schematic: SCAC and SCTRAN")
 local both = SC.simulate(sch)
