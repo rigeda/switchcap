@@ -209,10 +209,18 @@ if same then
 	for i = 1,#a5 do if a5[i] ~= b5[i] then same = false break end end
 end
 check(same,"the same transient as in the GUI thread"..(bg and bg[2] and (": "..table.concat(bg[2],"; ")) or ""))
-check(#texts > 0 and texts[#texts]:find("^period"),"its progress: "..tostring(texts[#texts]))
+check(#texts > 0 and texts[#texts]:find("^transient: period"),"its progress: "..tostring(texts[#texts]))
 local bga
 local ja = SC.start("ac",sch,function(r2) bga = r2 end)
 check(ja and rigeda.jobs.wait(ja,120) and bga and #bga:plot("ac"):get("N5") == #v,"the background AC analysis")
+-- one command: every analysis the schematic has (here SCAC and SCTRAN), in one job
+check(table.concat(SC.kinds(sch),",") == "ac,tran","the analyses of the schematic: SCAC and SCTRAN")
+local both = SC.simulate(sch)
+check(both and #both.plots == 2 and both:plot("ac") and both:plot("tran"),
+	"simulate runs both: an AC and a transient plot")
+local bgb
+local jb = SC.start(nil,sch,function(r2) bgb = r2 end)
+check(jb and rigeda.jobs.wait(jb,120) and bgb and #bgb.plots == 2,"in the background too")
 -- a long one, stopped
 for _,inst in ipairs(sch:instances()) do
 	if inst.comp == "SCTRAN" then inst:setProperty("PERIODS","1000000") end
@@ -305,6 +313,8 @@ local bad = assert(rigeda.openSchematic("bad"))
 assert(bad:place("switchcap","C",nil,0,0))
 local ok,pr = SC.circuit(bad)
 check(not ok and table.concat(pr,"; "):find("No input",1,true),"a circuit without an input is refused")
+local nores,nopr = SC.simulate(bad)
+check(not nores and nopr[1]:find("No analysis",1,true),"no SCAC nor SCTRAN: no analysis")
 bad.dirty = false
 sch.dirty = false
 print(passed.." passed, "..failed.." failed")

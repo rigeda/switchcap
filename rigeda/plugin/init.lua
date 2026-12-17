@@ -9,11 +9,13 @@
 --     the input, "<output node>"). The op-amp is always in negative feedback
 --   * a phase whose switches join an op-amp's output to its own - input (a reset switch) holds that node at the
 --     voltage of its + input: the node is ground (G), or the input when + goes to the input
--- Tools > Switched capacitor AC (switchcap) runs switchcap's freqResp with the SCAC part's settings (output net, clock,
--- sweep) and sends the response as an AC plot (simulationDone): the waveform viewer shows it in dB on a log axis.
--- Tools > Switched capacitor transient (switchcap) runs switchcap's sim with the SCTRAN part's settings (clock, clock
--- periods, nets) and the input waveform of VIN's TRAN, and sends the voltages of the nets as a transient plot: one
--- value per clock phase, held through the phase (the voltages of a switched capacitor circuit are steps).
+-- Tools > Switched capacitor simulation (switchcap) runs the analyses the schematic's analysis parts ask for, in the
+-- background, and sends their results together (simulationDone):
+--   * an SCAC part: switchcap's freqResp with its settings (output net, clock, sweep): an AC plot, which the
+--     waveform viewer shows in dB on a log axis
+--   * an SCTRAN part: switchcap's sim with its settings (clock, clock periods, nets) and the input waveform of VIN's
+--     TRAN: a transient plot of the nets' voltages, one value per clock phase held through the phase (the voltages
+--     of a switched capacitor circuit are steps)
 --
 -- Settings: library (the name of the switchcap library in projects; default "switchcap").
 -- Plugin functions (rigeda.plugins.get("switchcap")):
@@ -23,9 +25,13 @@
 --   analyse([sch])     runs the AC analysis: the results (as the ngspice plugin's: plots, plot(kind), Plot:get) or nil
 --                      and the problems
 --   transient([sch])   runs the transient analysis: the results (a "tran" plot) or nil and the problems
---   start(kind[, sch][, onDone])  runs "ac" or "tran" in the background (rigeda.jobs: the window stays live, the
---                      status bar shows the progress, Tools > Stop background jobs ends it): the job, or nil and the
---                      problems. onDone(results) or onDone(nil, problems). The Tools menu items use it
+--   simulate([sch])    runs every analysis the schematic has (SCAC, SCTRAN): the results (one plot each), or nil
+--                      and the problems
+--   kinds([sch])       the analyses the schematic asks for: {"ac", "tran"}, one, or none
+--   start([kind][, sch][, onDone])  runs in the background (rigeda.jobs: the window stays live, the status bar shows
+--                      the progress, Tools > Stop background jobs ends it) the analysis kind ("ac" or "tran"), or
+--                      without kind every analysis the schematic has: the job, or nil and the problems.
+--                      onDone(results) or onDone(nil, problems). Tools > Switched capacitor simulation uses it
 --   describe([sch][, kind])  the plain data of an analysis (core.lua's desc), or nil and the problems
 --   waveform(text)     the function of time of a TRAN text (SPICE form or Lua expression), or nil and the problem
 -- The computing part is core.lua (no rigeda: it runs in the background thread too).
@@ -330,26 +336,63 @@ function P.describe(sch,kind)
 		settings = info.settings,netNode = info.netNode,grounds = info.grounds,wave = info.wave},info
 end
 
--- The results of core's output
-local function results(sch,desc,info,out)
+-- The analyses the schematic asks for: "ac" for an SCAC part, "tran" for an SCTRAN part
+function P.kinds(sch)
+	sch = sch or R.schematic()
+	local libName = settings.library or "switchcap"
+	local has = {}
+	for _,inst in ipairs(sch and sch:instances() or {}) do
+		if inst.lib == libName then
+			if inst.comp == "SCAC" then has.ac = true end
+			if inst.comp == "SCTRAN" then has.tran = true end
+		end
+	end
+	local out = {}
+	if has.ac then out[#out + 1] = "ac" end
+	if has.tran then out[#out + 1] = "tran" end
+	return out
+end
+
+-- The descs of the analyses (kind, or all the schematic has), the infos, or nil and the problems
+local function describeAll(sch,kind)
+	local kinds = kind and {kind} or P.kinds(sch)
+	if #kinds == 0 then
+		return nil,{"No analysis: place an SCAC (AC) or an SCTRAN (transient) part of the switchcap library"}
+	end
+	local descs,infos = {},{}
+	for _,k in ipairs(kinds) do
+		local d,info = P.describe(sch,k)
+		if not d then return nil,info end
+		descs[#descs + 1],infos[#infos + 1] = d,info
+	end
+	return descs,infos
+end
+
+-- A plot of core's output
+local function plotOf(desc,out)
 	local c = desc.settings
-	local plot
 	if desc.kind == "tran" then
 		local vars,values = {{name = "time",type = "time"}},{out.time}
 		for j,net in ipairs(out.nets) do
 			vars[#vars + 1] = {name = "v("..net..")",type = "voltage"}
 			values[#values + 1] = out.columns[j]
 		end
-		plot = setmetatable({kind = "tran",points = #out.time,
+		return setmetatable({kind = "tran",points = #out.time,
 			name = "Switched capacitor transient"..(c.fs and "" or " (time in clock periods)"),
 			vars = vars,values = values},Plot)
-	else
-		plot = setmetatable({kind = "ac",complex = true,points = #out.f,
-			name = "Switched capacitor AC"..(c.fs and "" or " (frequency as f/fs)"),
-			vars = {{name = "frequency",type = "frequency"},{name = "v("..desc.output..")",type = "voltage"}},
-			values = {out.f,out.v}},Plot)
 	end
-	local res = setmetatable({plots = {plot},problems = {},circuit = {states = desc.states,info = info}},Results)
+	return setmetatable({kind = "ac",complex = true,points = #out.f,
+		name = "Switched capacitor AC"..(c.fs and "" or " (frequency as f/fs)"),
+		vars = {{name = "frequency",type = "frequency"},{name = "v("..desc.output..")",type = "voltage"}},
+		values = {out.f,out.v}},Plot)
+end
+
+-- The results of core's outputs (one per desc); sends simulationDone
+local function results(sch,descs,infos,outs)
+	local plots = {}
+	for i,d in ipairs(descs) do plots[i] = plotOf(d,outs[i]) end
+	local res = setmetatable({plots = plots,problems = {},circuit = {states = descs[1].states,info = infos[1]}},
+		Results)
 	P.last = res
 	R.events.emit("simulationDone",sch,res)
 	return res
@@ -357,12 +400,16 @@ end
 
 local function runNow(sch,kind)
 	sch = sch or R.schematic()
-	local desc,info = P.describe(sch,kind)
-	if not desc then return nil,info end
-	local ok,out,msg = pcall(core.run,desc)
-	if not ok then return nil,{"switchcap: "..tostring(out)} end
-	if not out then return nil,{msg} end
-	return results(sch,desc,info,out)
+	local descs,infos = describeAll(sch,kind)
+	if not descs then return nil,infos end
+	local outs = {}
+	for i,d in ipairs(descs) do
+		local ok,out,msg = pcall(core.run,d)
+		if not ok then return nil,{"switchcap: "..tostring(out)} end
+		if not out then return nil,{msg} end
+		outs[i] = out
+	end
+	return results(sch,descs,infos,outs)
 end
 
 function P.analyse(sch)
@@ -373,32 +420,40 @@ function P.transient(sch)
 	return runNow(sch,"tran")
 end
 
--- The body of the background job: loads core.lua in the thread and runs the analysis
+function P.simulate(sch)
+	return runNow(sch)
+end
+
+-- The body of the background job: loads core.lua in the thread and runs the analyses
 local JOB = [[
-local progress,corefile,desc = ...
+local progress,corefile,descs = ...
 local core = dofile(corefile)
-local out,msg = core.run(desc,progress)
-if not out then error(msg,0) end
-return out
+local outs = {}
+for i,desc in ipairs(descs) do
+	local name = desc.kind == "tran" and "transient" or "AC"
+	local out,msg = core.run(desc,function(text) progress(name..": "..text) end)
+	if not out then error(msg,0) end
+	outs[i] = out
+end
+return outs
 ]]
 
 function P.start(kind,sch,onDone)
 	sch = sch or R.schematic()
-	local desc,info = P.describe(sch,kind)
-	if not desc then
-		if onDone then onDone(nil,info) end
-		return nil,info
+	local descs,infos = describeAll(sch,kind)
+	if not descs then
+		if onDone then onDone(nil,infos) end
+		return nil,infos
 	end
-	local name = kind == "tran" and "switchcap transient" or "switchcap AC"
-	local job,msg = R.jobs.start{name = name,key = "switchcap",body = JOB,args = {folder.."/core.lua",desc},
-		onDone = function(j,ok,out)
+	local job,msg = R.jobs.start{name = "switchcap",key = "switchcap",body = JOB,args = {folder.."/core.lua",descs},
+		onDone = function(j,ok,outs)
 			if not onDone then return end
 			if j.state == "stopped" then
-				onDone(nil,{"The analysis was stopped",stopped = true})
+				onDone(nil,{"The simulation was stopped",stopped = true})
 			elseif not ok then
-				onDone(nil,{"switchcap: "..tostring(out)})
+				onDone(nil,{"switchcap: "..tostring(outs)})
 			else
-				onDone(results(sch,desc,info,out))
+				onDone(results(sch,descs,infos,outs))
 			end
 		end}
 	if not job then
@@ -415,25 +470,24 @@ local function report(res,problems)
 		R.report("warning",p)
 	end
 	if res then
-		local pl = res.plots[1]
-		if pl.kind == "tran" then
-			R.report("info","Switched capacitor transient: "..res.circuit.info.settings.periods.." clock periods, "..
-				(#pl.vars - 1).." nets ("..pluginName..")")
-		else
-			R.report("info","Switched capacitor AC: "..pl.points.." frequencies, "..res.circuit.info.phases..
-				" phases ("..pluginName..")")
+		local parts = {}
+		for _,pl in ipairs(res.plots) do
+			if pl.kind == "tran" then
+				parts[#parts + 1] = "transient ("..(#pl.vars - 1).." nets)"
+			else
+				parts[#parts + 1] = "AC ("..pl.points.." frequencies)"
+			end
 		end
+		R.report("info","Switched capacitor: "..table.concat(parts,", ")..", "..res.circuit.info.phases..
+			" phases ("..pluginName..")")
 	end
 end
 
 function P.init(rigeda,s)
 	R = rigeda
 	settings = s or {}
-	R.gui.addMenu("&Tools","Switched capacitor &AC (switchcap)",function()
-		P.start("ac",nil,report)
-	end)
-	R.gui.addMenu("&Tools","Switched capacitor &transient (switchcap)",function()
-		P.start("tran",nil,report)
+	R.gui.addMenu("&Tools","Switched capacitor &simulation (switchcap)",function()
+		P.start(nil,nil,report)
 	end)
 end
 
