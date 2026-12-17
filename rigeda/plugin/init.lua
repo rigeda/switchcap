@@ -5,7 +5,10 @@
 --   * for each clock phase p, the switches closed in p join their nets into one node; each capacitor's two pins give
 --     its two nodes in that phase (switchcap's states)
 --   * the ground net (a GND part or a net named 0) is held at 0, the input (VIN's + pin) is driven, and each op-amp's
---     - input is a virtual ground held by its output (switchcap's nodeV: return 0, "<output node>")
+--     - input is a virtual ground held by its output at the voltage of its + input (switchcap's nodeV: return 0 or
+--     the input, "<output node>"). The op-amp is always in negative feedback
+--   * a phase whose switches join an op-amp's output to its own - input (a reset switch) holds that node at the
+--     voltage of its + input: the node is ground (G), or the input when + goes to the input
 -- Tools > Switched capacitor AC (switchcap) runs switchcap's freqResp with the SCAC part's settings (output net, clock,
 -- sweep) and sends the response as an AC plot (simulationDone): the waveform viewer shows it in dB on a log axis.
 --
@@ -112,21 +115,56 @@ function P.circuit(sch)
 	for _,s in ipairs(switches) do
 		for _,p in ipairs(s.phases) do nphases = math.max(nphases,p) end
 	end
-	-- the nodes that keep their name in every phase: ground, the input, the op-amps' inputs and outputs
-	local forced = {}
-	local function force(net,kind)
-		if net and not grounds[net] then forced[net] = forced[net] or kind end
+	-- the nodes that keep their name in every phase: ground, the input, the op-amps' inputs and outputs. roles[net]:
+	-- what the net is ({kind = "input"|"out"|"minus", op = <op-amp>, text = <for messages>})
+	local forced,roles = {},{}
+	local function force(net,kind,op,text)
+		if net and not grounds[net] then
+			forced[net] = forced[net] or text
+			roles[net] = roles[net] or {}
+			table.insert(roles[net],{kind = kind,op = op,text = text})
+		end
 	end
-	if input then force(input.node,"input") end
+	if input then force(input.node,"input",nil,"input") end
 	for _,o in ipairs(opamps) do
-		force(o.out,"output of "..o.name)
-		force(o.minus,"- input of "..o.name)
-		if not (grounds[o.plus or ""] or (input and o.plus == input.node)) then
+		force(o.out,"out",o,"output of "..o.name)
+		force(o.minus,"minus",o,"- input of "..o.name)
+		if grounds[o.plus or ""] then
+			o.level = "G"
+		elseif input and input.node and o.plus == input.node then
+			o.level = input.node
+		else
 			problem(o.name..": its + input should go to ground (or to the input)")
 		end
 	end
+	-- The name of a node that joins several of the forced nets and ground, or nil and the problem. Allowed: op-amps
+	-- each with its output and its own - input (reset), all with + at the same voltage, and that voltage's net (ground
+	-- or the input) when it is there: the node is held at that voltage
+	local function joinedName(list,hasGround)
+		local ops,parts,level,others = {},{},nil,{}
+		for _,r in ipairs(list) do
+			if r.op then
+				ops[r.op] = ops[r.op] or {}
+				ops[r.op][r.kind] = true
+			else
+				others[#others + 1] = r
+			end
+		end
+		for o,k in pairs(ops) do
+			if not (k.out and k.minus) or not o.level or (level and level ~= o.level) then return nil end
+			level = o.level
+			parts[#parts + 1] = o.name
+		end
+		if not level then return nil end
+		if hasGround and level ~= "G" then return nil end
+		for _,r in ipairs(others) do
+			if not (r.kind == "input" and level ~= "G") then return nil end
+		end
+		return level
+	end
 	-- each phase: the nets joined by its closed switches, as nodes
 	local states = {}
+	local reset = {}	-- reset[phase][output net]: the op-amp output is in a reset node in that phase
 	for ph = 1,nphases do
 		local parent = {}
 		local function find(x)
@@ -162,18 +200,30 @@ function P.circuit(sch)
 			local nets = {}
 			for net in pairs(set) do nets[#nets + 1] = net end
 			table.sort(nets)
-			local name,kinds = nil,{}
+			local name,kinds,list,hasGround = nil,{},{},false
 			for _,net in ipairs(nets) do
 				if grounds[net] then
 					name = "G"
+					hasGround = true
 					kinds[#kinds + 1] = "ground"
 				elseif forced[net] then
 					kinds[#kinds + 1] = forced[net].." ("..net..")"
+					for _,role in ipairs(roles[net]) do list[#list + 1] = role end
 					if name ~= "G" then name = name or net end
 				end
 			end
 			if #kinds > 1 then
-				problem("Phase "..ph.." joins "..table.concat(kinds,", ")..": not supported yet")
+				local joined = joinedName(list,hasGround)
+				if joined then
+					name = joined
+					reset[ph] = reset[ph] or {}
+					for _,role in ipairs(list) do
+						if role.kind == "out" then reset[ph][role.op.out] = true end
+					end
+				else
+					problem("Phase "..ph.." joins "..table.concat(kinds,", ")..
+						": they would hold different voltages (an op-amp's output may only be joined to its own - input)")
+				end
 			end
 			nodeName[r] = name or ("p"..ph..":"..nets[1])
 		end
@@ -194,9 +244,22 @@ function P.circuit(sch)
 	end
 	for _,o in ipairs(opamps) do
 		if o.minus and o.out then
-			local out = o.out
-			nodeV[o.minus] = function() return 0,out end
-			nodeV[out] = function(_,vnodes) return vnodes[#vnodes][out] end
+			local out,level = o.out,o.level
+			if level and level ~= "G" then
+				-- + on the input: the - input follows it
+				nodeV[o.minus] = function(_,vnodes) return vnodes[#vnodes][level] or 0,out end
+			else
+				nodeV[o.minus] = function() return 0,out end
+			end
+			-- the output keeps the value solved for it; in a phase where it is in a reset node it is not a node
+			-- itself: it is then at the reset node's voltage
+			nodeV[out] = function(stateNum,vnodes)
+				local v = vnodes[#vnodes]
+				if reset[stateNum] and reset[stateNum][out] then
+					return level and level ~= "G" and v[level] or 0
+				end
+				return v[out]
+			end
 		else
 			problem(o.name..": its - input and output must be connected")
 		end

@@ -82,7 +82,8 @@ local function capIn(state,name)
 	for _,c in ipairs(state) do if c.name == name then return c end end
 end
 local function nodes(c) local a,b = c.n1,c.n2 if a > b then a,b = b,a end return a.."-"..b end
-check(nodes(capIn(states[1],"K1C1")) == "N1-N2" and nodes(capIn(states[2],"K1C1")) == "G-G","K1C1: N1-N2, then grounded")
+check(nodes(capIn(states[1],"K1C1")) == "N1-N2" and nodes(capIn(states[2],"K1C1")) == "G-G",
+	"K1C1: N1-N2, then grounded")
 check(nodes(capIn(states[1],"K5C2")) == "G-N3" and nodes(capIn(states[2],"K5C2")) == "G-N4","K5C2: N3-G, then G-N4")
 check(nodes(capIn(states[1],"C1")) == "N2-N3" and nodes(capIn(states[2],"C1")) == "N2-N3","C1 in both phases")
 
@@ -143,6 +144,79 @@ for i = 1,#v do
 	end
 end
 check(worst < 0.5,string.format("near the analytic response in the passband (worst %.3f dB)",worst))
+
+-- reset switches: an op-amp's output joined to its - input in a phase holds that node at the + input's voltage
+local function circuitOf(name,build)
+	assert(prj:newSchematic(name))
+	local c = assert(rigeda.openSchematic(name))
+	local cx = 0
+	local function p(comp,ref,props,nets)
+		local inst = assert(c:place("switchcap",comp,nil,cx,1000))
+		cx = cx + 200
+		if ref then inst:setRef(ref) end
+		for k2,v2 in pairs(props or {}) do inst:setProperty(k2,v2) end
+		for port,net in pairs(nets or {}) do
+			local px,py = inst:port(port):position()
+			assert(c:label(net,px,py))
+		end
+	end
+	build(p)
+	return c
+end
+local function flat(c,db,what)
+	local r,pr = SC.analyse(c)
+	if not check(r,what..": analysed ("..table.concat(pr or {},"; ")..")") then return end
+	local vv,kk = r:plot("ac"):get("N3")
+	local worstd = 0
+	-- below the Nyquist frequency: at k = 0.5 a value sampled half a period late is 0 (cos(pi*(n + 1/2)))
+	for i = 1,#vv do
+		if kk[i] < 0.5 then worstd = math.max(worstd,math.abs(20*math.log(math.sqrt(vv[i][1]^2 + vv[i][2]^2),10) - db)) end
+	end
+	check(#vv > 10 and worstd < 0.01,string.format("%s: %.2f dB at every frequency (worst error %.4f dB)",what,db,worstd))
+	c.dirty = false
+end
+-- a gain stage: Cs takes the input in phase 2 while U1 is reset, then gives its charge to Cf in phase 1: Cs/Cf = 2
+local gain = circuitOf("gain",function(p)
+	p("VIN","V1",nil,{P = "N1",N = "0"})
+	p("SW","S1",{PHASE = "2"},{["1"] = "N1",["2"] = "A"})
+	p("SW","S2",{PHASE = "1"},{["1"] = "A",["2"] = "0"})
+	p("C","CS",{VALUE = "2p"},{["1"] = "A",["2"] = "N2"})
+	p("C","CF",{VALUE = "1p"},{["1"] = "N2",["2"] = "N3"})
+	p("SW","S3",{PHASE = "2"},{["1"] = "N2",["2"] = "N3"})
+	p("OPAMP","U1",nil,{N = "N2",P = "0",OUT = "N3"})
+	p("SCAC",nil,{OUT = "N3",FS = "",FSTART = "0.001",FSTOP = "0.5",PPD = "5",NSETTLE = "20"})
+end)
+local gs,gv = SC.circuit(gain)
+check(gs and capIn(gs[2],"CF").n1 == "G" and capIn(gs[2],"CF").n2 == "G" and nodes(capIn(gs[1],"CF")) == "N2-N3",
+	"the reset: CF is G-G in phase 2 and N2-N3 in phase 1"..(gs and "" or ": "..table.concat(gv,"; ")))
+flat(gain,20*math.log(2,10),"the reset gain stage")
+-- + on the input: the - input follows it and the reset node is the input: a follower, 0 dB
+local follow = circuitOf("follow",function(p)
+	p("VIN","V1",nil,{P = "N1",N = "0"})
+	p("C","CF",{VALUE = "1p"},{["1"] = "N2",["2"] = "N3"})
+	p("SW","S1",{PHASE = "2"},{["1"] = "N2",["2"] = "N3"})
+	p("SW","S2",{PHASE = "1"},{["1"] = "N3",["2"] = "B"})
+	p("C","CL",{VALUE = "1p"},{["1"] = "B",["2"] = "0"})
+	p("OPAMP","U1",nil,{N = "N2",P = "N1",OUT = "N3"})
+	p("SCAC",nil,{OUT = "N3",FS = "",FSTART = "0.001",FSTOP = "0.5",PPD = "5",NSETTLE = "20"})
+end)
+local fs1 = SC.circuit(follow)
+check(fs1 and nodes(capIn(fs1[2],"CF")) == "N1-N1","the reset node of an op-amp with + on the input is the input")
+flat(follow,0,"the follower with + on the input")
+-- an output shorted to ground is still refused
+local short = circuitOf("short",function(p)
+	p("VIN","V1",nil,{P = "N1",N = "0"})
+	p("C","C1",{VALUE = "1p"},{["1"] = "N1",["2"] = "N2"})
+	p("C","C2",{VALUE = "1p"},{["1"] = "N2",["2"] = "N3"})
+	p("SW","S1",{PHASE = "1"},{["1"] = "N3",["2"] = "0"})
+	p("SW","S2",{PHASE = "2"},{["1"] = "N3",["2"] = "N4"})
+	p("OPAMP","U1",nil,{N = "N2",P = "0",OUT = "N3"})
+	p("SCAC",nil,{OUT = "N3"})
+end)
+local okS,prS = SC.circuit(short)
+check(not okS and table.concat(prS,"; "):find("would hold different voltages",1,true),
+	"an op-amp output joined to ground is refused")
+short.dirty = false
 
 -- problems are reported
 assert(prj:newSchematic("bad"))
