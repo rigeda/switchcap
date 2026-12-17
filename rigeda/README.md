@@ -49,3 +49,7 @@ From this folder, with rigeda beside switchcap: `lua test.lua` (or `lua test.lua
 `test/biquad` (in the switchcap folder) is a rigeda project with filter.lua's biquad drawn and wired with the
 library, the net names as in filter.lua (N1 to N5) and an SCAC for a 1 MHz clock. Open it in rigeda and run
 Tools > Switched capacitor simulation.
+
+`biquad_tran` in the same project is the filter with 0.6p switched capacitors (corner at fs/20) and an SCTRAN:
+a 40 kHz sine at a 1 MHz clock, 400 clock periods, N1 and N5 kept. Open it and run the same command for the
+transient.
