@@ -1,0 +1,32 @@
+-- rigeda component (rigeda library format)
+return {
+	default = "symbol",
+	description = "Switched capacitor transient analysis: the clock, the clock periods to run and the nets to keep",
+	pins = {},
+	prefix = "#SC",
+	properties = {
+		{
+			default = "",
+			description = "Clock frequency in Hz (empty: the time is in clock periods)",
+			name = "FS",
+			visible = true,
+		},
+		{
+			default = "100",
+			description = "Clock periods to run",
+			name = "PERIODS",
+			visible = true,
+		},
+		{
+			default = "",
+			description = "The nets to keep, separated by commas or spaces (empty: all)",
+			name = "NETS",
+		},
+	},
+	representations = {
+		{
+			file = "symbol.dia",
+			name = "symbol",
+		},
+	},
+}

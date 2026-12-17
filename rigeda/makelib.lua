@@ -3,9 +3,10 @@
 --   C      capacitor (VALUE, IC)
 --   SW     switch, closed in the clock phases of PHASE ("1", "2" or a list "1,3")
 --   OPAMP  ideal op-amp: its - input is a virtual ground held by its output; + to ground (or to the input)
---   VIN    the input: its + pin is the input node, its - pin goes to ground
+--   VIN    the input: its + pin is the input node, its - pin goes to ground; TRAN its waveform in a transient
 --   GND    ground: its net is the ground net 0
---   SCAC   the analysis: its output net, the clock, the sweep (a directive, no pins)
+--   SCAC   the AC analysis: its output net, the clock, the sweep (a directive, no pins)
+--   SCTRAN the transient analysis: the clock, the clock periods to run, the nets to keep (a directive, no pins)
 -- The plugin (rigeda/plugin) reads them. library.lua, the library's code, is written by hand and stays.
 -- Run from this folder with Lua 5.3: lua makelib.lua [rigeda folder] (default: ../../rigeda, rigeda beside
 -- switchcap). It uses rigeda's tools/symbols.lua to draw the symbols.
@@ -70,16 +71,21 @@ local comps = {
 		},
 	},
 	VIN = {
-		description = "The input of the analysis: its + pin is the input node (the test tone), its - pin goes to ground",
+		description = "The input of the analysis: its + pin is the input node (the test tone of the AC analysis, the "..
+			"TRAN waveform of the transient), its - pin goes to ground",
 		prefix = "V",
 		pins = {{number = "1",name = "+",port = "P",type = "passive"},{number = "2",name = "-",port = "N",type = "passive"}},
-		properties = {},
+		properties = {
+			{name = "TRAN",default = "",visible = true,description = "The waveform in a transient: a value (DC), "..
+				"SIN(VO VA FREQ TD THETA PHASE), PULSE(V1 V2 TD TR TF PW PER), PWL(T1 V1 T2 V2 ...), "..
+				"EXP(V1 V2 TD1 TAU1 TD2 TAU2), or a Lua expression of t (seconds; clock periods without FS) such as "..
+				"0.5*sin(2*pi*1e3*t). Empty: a 1 V step at t = 0"},
+		},
 		symbol = {
 			ellipses = {{-20,-20,20,20}},
 			lines = {{-4,-10,4,-10},{0,-14,0,-6},{-4,10,4,10}},
 			pins = vpins("P","N"),
-			texts = {{26,-4,"$(ref)"}},
-			labels = {{26,12,"input"}},
+			texts = {{26,-4,"$(ref)"},{26,12,"$(TRAN)"}},
 		},
 	},
 	GND = {
@@ -90,6 +96,21 @@ local comps = {
 		symbol = {
 			lines = {{-15,10,15,10},{-10,15,10,15},{-5,20,5,20}},
 			pins = {{name = "G",0,10,0,0}},
+		},
+	},
+	SCTRAN = {
+		description = "Switched capacitor transient analysis: the clock, the clock periods to run and the nets to keep",
+		prefix = "#SC",
+		pins = {},
+		properties = {
+			{name = "FS",default = "",visible = true,
+				description = "Clock frequency in Hz (empty: the time is in clock periods)"},
+			{name = "PERIODS",default = "100",visible = true,description = "Clock periods to run"},
+			{name = "NETS",default = "",description = "The nets to keep, separated by commas or spaces (empty: all)"},
+		},
+		symbol = {
+			rects = {{0,-6,8,2}},
+			texts = {{12,0,"SC TRAN  $(PERIODS) periods"},{12,16,"fs: $(FS)"}},
 		},
 	},
 	SCAC = {

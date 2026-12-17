@@ -155,6 +155,47 @@ end
 check(#fmag > 20 and worst < 0.01 and worstP < 0.1,string.format(
 	"the transfer function of the circuit over the whole band (worst %.4f dB, %.3f degrees)",worst,worstP))
 
+-- the transient: input waveforms
+local function near(a,b,tol) return a and b and math.abs(a - b) <= (tol or 1e-12) end
+local W = SC.waveform
+check(W("")(5) == 1 and W("0.5")(1) == 0.5 and W("100m")(0) == 0.1,"waveforms: empty (a 1 V step) and values")
+local sinW = W("SIN(0 1 1k)")
+check(near(sinW(0.25e-3),1) and near(sinW(0),0),"waveforms: SIN")
+local pul = W("PULSE(-1 1 1u 1u 1u 5u 10u)")
+check(pul(0) == -1 and near(pul(1.5e-6),0) and pul(4e-6) == 1 and pul(9e-6) == -1 and pul(14e-6) == 1,
+	"waveforms: PULSE")
+local pwl = W("PWL(0 0 1m 1 2m 1)")
+check(near(pwl(0.5e-3),0.5) and pwl(3e-3) == 1,"waveforms: PWL")
+local ex = W("EXP(0 1 0 1m)")
+check(near(ex(1e-3),1 - math.exp(-1)),"waveforms: EXP")
+local lw = W("0.5*sin(2*pi*1e3*t) + n*0")
+check(lw and near(lw(0.25e-3,0,1e6),0.5),"waveforms: a Lua expression of t")
+check(not W("SIN(0 x 1k)") and not W("foo(") and not W("'text'"),"waveforms: errors are reported")
+
+-- the transient of the biquad: a 1 V step (VIN's TRAN is empty), 300 clock periods at 1 MHz
+part("SCTRAN",nil,{FS = "1meg",PERIODS = "300",NETS = "N1 N3 N5"})
+local tr,trp = SC.transient(sch)
+check(tr,"the transient ran: "..table.concat(trp or {},"; "))
+if tr then
+	local tp = tr:plot("tran")
+	local v5,tt = tp:get("N5")
+	local v3 = tp:get("N3")
+	local v1 = tp:get("N1")
+	check(tp.points == 2*2*300 and near(tt[2],0.5e-6) and near(tt[#tt],300e-6),"the time: two points per clock phase")
+	check(v1[1] == 1 and v1[#v1] == 1,"the input step")
+	-- the phase 1 samples against the charge equations at the virtual grounds (as the transfer function above):
+	--   V5(n+1) = V5(n) + K5/K6*V3(n)        V3(n+1) = (1 - K5)*V3(n) - K1*V1 - K4*V5(n+1)
+	local a3,a5,worstT = 0,0,0
+	for n = 1,300 do
+		a5 = a5 + K5/K6*a3
+		a3 = (1 - K5)*a3 - K1 - K4*a5
+		local i = 4*(n - 1) + 1		-- the first point of phase 1 of period n
+		worstT = math.max(worstT,math.abs(v5[i] - a5),math.abs(v3[i] - a3))
+	end
+	check(worstT < 1e-3,string.format("the step response follows the charge equations (worst %.2e V)",worstT))
+	check(v5[#v5] < -0.9 and v5[#v5] > -1.1,"it settles near the DC gain -K1/K4 = -1 ("..v5[#v5]..")")
+end
+
 -- reset switches: an op-amp's output joined to its - input in a phase holds that node at the + input's voltage
 local function circuitOf(name,build)
 	assert(prj:newSchematic(name))
