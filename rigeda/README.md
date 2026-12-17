@@ -1,0 +1,32 @@
+# switchcap for rigeda
+
+Switched capacitor circuits drawn in [rigeda](https://github.com/rigeda/rigeda) and analysed by switchcap: the AC
+response comes from the charges, clock phase by clock phase, in moments, without a SPICE run.
+
+* `library/`: the rigeda library of the parts switchcap understands, and only those:
+  * **C** capacitor (VALUE: 1p, 0.5p, 100f, 2e-12), **SW** switch closed in the clock phases of PHASE (1, 2 or a
+    list such as 1,3), **OPAMP** ideal op-amp (its - input is a virtual ground held by its output; + to ground),
+    **VIN** the input (+ is the input node, - to ground), **GND** ground,
+  * **SCAC** the analysis: OUT (the output net), FS (the clock in Hz; empty: frequencies as f/fs), FSTART and
+    FSTOP (as f/fs, at most 0.5), PPD (points per decade), NSETTLE (clock states to settle).
+* `plugin/`: the rigeda plugin. Tools > Switched capacitor AC (switchcap) turns the schematic into switchcap's
+  circuit (for each phase, the nets joined by its closed switches are one node; ground is held at 0, the input is
+  driven, each op-amp's - input is a virtual ground held by its output), runs `freqResp` and shows the response in
+  rigeda's waveform viewer (in dB on a log frequency axis).
+* `makelib.lua` makes the library's components (with rigeda's `tools/symbols.lua`); `library/library.lua` is
+  written by hand.
+* `test.lua`: the biquad of filter.lua drawn with the library gives the same response as switchcap on the states
+  written by hand.
+
+## Use
+
+1. In rigeda, Plugins > Plugin manager > Add the folder `switchcap/rigeda/plugin` with the name `switchcap` (or in
+   the configuration: `{name = "switchcap", path = ".../switchcap/rigeda/plugin"}`). The waveform viewer plugin
+   (`waves`) shows the result.
+2. Add the library `switchcap/rigeda/library` to the project (its name must be `switchcap`, or set the plugin's
+   setting `library`).
+3. Draw the circuit with the library's parts, place an SCAC and set OUT, then Tools > Switched capacitor AC.
+
+## Tests
+
+From this folder, with rigeda beside switchcap: `lua test.lua` (or `lua test.lua <rigeda folder>`).

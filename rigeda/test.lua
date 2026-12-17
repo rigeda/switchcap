@@ -1,0 +1,157 @@
+-- Test of the rigeda switchcap plugin and library: the biquad of test/../filter.lua's circuit drawn in a rigeda
+-- schematic with the library gives the same frequency response as switchcap run on the states written by hand, and
+-- follows the analytic transfer function. Headless (no window).
+-- Run from this folder with Lua 5.3: lua test.lua [rigeda folder] (default: ../../rigeda)
+local RIGEDA = arg and arg[1] or "../../rigeda"
+package.path = RIGEDA.."/src/?.lua;"..RIGEDA.."/src/?/init.lua;../src/?.lua;"..package.path
+require("submodsearcher")
+package.loaded["lua-gl.guifw"] = require("lua-gl.guifw_headless")
+local rigeda = require("rigeda")
+rigeda.trustAsker = function() return true end
+local files = rigeda.files
+
+local passed,failed = 0,0
+local function check(cond,msg)
+	if cond then passed = passed + 1 else failed = failed + 1 print("FAIL "..msg) end
+	return cond
+end
+
+-- the biquad of filter.lua
+local K1,K4,K5,K6,C1,C2 = 0.05,0.05,0.05,1.36,2e-12,2e-12
+
+-- a project with the library
+local dir = files.join(os.getenv("TEMP") or os.getenv("TMPDIR") or ".","switchcap_rigeda_test")
+files.removeTree(dir)
+local prj = assert(rigeda.newProject(dir,"sctest"))
+assert(prj:addLibrary{name = "switchcap",path = files.abs("library"),pathMode = "absolute"})
+assert(prj:newSchematic("biquad"))
+local sch = assert(rigeda.openSchematic("biquad"))
+
+-- parts placed apart, their nets named by labels on their pins
+local x = 0
+local function part(comp,ref,props,nets)
+	local inst = assert(sch:place("switchcap",comp,nil,x,0))
+	x = x + 200
+	if ref then inst:setRef(ref) end
+	for k,v in pairs(props or {}) do inst:setProperty(k,v) end
+	for port,net in pairs(nets or {}) do
+		local px,py = inst:port(port):position()
+		assert(sch:label(net,px,py))
+	end
+	return inst
+end
+-- a capacitor fixed between two nets
+local function cap(ref,val,a,b) part("C",ref,{VALUE = string.format("%.17g",val)},{["1"] = a,["2"] = b}) end
+-- a switched capacitor: each plate to a net in phase 1 and to another in phase 2
+local swn = 0
+local function sw(phase,a,b)
+	swn = swn + 1
+	part("SW","S"..swn,{PHASE = tostring(phase)},{["1"] = a,["2"] = b})
+end
+local function switched(ref,val,a1,a2,b1,b2)
+	cap(ref,val,ref.."a",ref.."b")
+	sw(1,ref.."a",a1) sw(2,ref.."a",a2)
+	sw(1,ref.."b",b1) sw(2,ref.."b",b2)
+end
+part("VIN","V1",nil,{P = "N1",N = "0"})
+part("OPAMP","U1",nil,{N = "N2",P = "0",OUT = "N3"})
+part("OPAMP","U2",nil,{N = "N4",P = "0",OUT = "N5"})
+switched("K1C1",K1*C1,"N1","0","N2","0")
+cap("C1",C1,"N2","N3")
+cap("K6C1",K6*C1,"N2","N5")
+switched("K4C1",K4*C1,"N2","0","N5","0")
+switched("K5C2",K5*C2,"N3","0","0","N4")
+cap("C2",K6*C2,"N4","N5")
+part("SCAC",nil,{OUT = "N5",FS = "",FSTART = "0.001",FSTOP = "0.5",PPD = "10",NSETTLE = "100"})
+
+-- the plugin
+local folder = files.abs("plugin")
+local SC = assert(loadfile(folder.."/init.lua"))("switchcap",folder)
+SC.init(rigeda,{})
+check(SC.value("2p") == 2e-12 and SC.value("100f") == 1e-13 and SC.value("1e-12") == 1e-12 and
+	SC.value("1meg") == 1e6,"values with suffixes")
+local states,nodeV,info = SC.circuit(sch)
+check(states,"the circuit: "..table.concat(type(nodeV) == "table" and nodeV[1] and nodeV or {},"; "))
+if not states then
+	print(passed.." passed, "..failed.." failed")
+	os.exit(1)
+end
+check(#states == 2 and info.phases == 2,"two phases")
+check(info.input == "N1" and info.output == "N5","the input and the output")
+local function capIn(state,name)
+	for _,c in ipairs(state) do if c.name == name then return c end end
+end
+local function nodes(c) local a,b = c.n1,c.n2 if a > b then a,b = b,a end return a.."-"..b end
+check(nodes(capIn(states[1],"K1C1")) == "N1-N2" and nodes(capIn(states[2],"K1C1")) == "G-G","K1C1: N1-N2, then grounded")
+check(nodes(capIn(states[1],"K5C2")) == "G-N3" and nodes(capIn(states[2],"K5C2")) == "G-N4","K5C2: N3-G, then G-N4")
+check(nodes(capIn(states[1],"C1")) == "N2-N3" and nodes(capIn(states[2],"C1")) == "N2-N3","C1 in both phases")
+
+local events = {}
+rigeda.events.subscribe("simulationDone",function(_,r) events[#events + 1] = r end,"sctest")
+local res,problems = SC.analyse(sch)
+check(res,"analysed: "..table.concat(problems or {},"; "))
+check(events[1] == res,"simulationDone sent")
+local pl = res and res:plot("ac")
+local v,k = pl:get("N5")
+check(v and #v > 20,"the response of v(N5)")
+
+-- the same with filter.lua's states written by hand
+local sc = require("switchcap")
+local handStates = {
+	{{name="K1C1",n1="N1",n2="N2",val=K1*C1},{name="C1",n1="N2",n2="N3",val=C1},{name="K6C1",n1="N2",n2="N5",val=K6*C1},
+	 {name="K4C1",n1="N2",n2="N5",val=K4*C1},{name="K5C2",n1="N3",n2="G",val=K5*C2},{name="C2",n1="N4",n2="N5",val=K6*C2}},
+	{{name="K1C1",n1="G",n2="G",val=K1*C1},{name="C1",n1="N2",n2="N3",val=C1},{name="K6C1",n1="N2",n2="N5",val=K6*C1},
+	 {name="K4C1",n1="G",n2="G",val=K4*C1},{name="K5C2",n1="G",n2="N4",val=K5*C2},{name="C2",n1="N4",n2="N5",val=K6*C2}},
+}
+local handV = {
+	N1 = function() return 0 end,
+	G = function() return 0 end,
+	N3 = function(_,vn) return vn[#vn].N3 end,
+	N2 = function() return 0,"N3" end,
+	N5 = function(_,vn) return vn[#vn].N5 end,
+	N4 = function() return 0,"N5" end,
+}
+local mag,phase = sc.freqResp(handStates,handV,"N1","N5",100,0.001,0.5,10,1,nil,{simMode = 1})
+check(#mag == #v,"as many frequencies as the hand written circuit ("..#mag.." and "..#v..")")
+local worstDb,worstPh = 0,0
+for i = 1,math.min(#mag,#v) do
+	local m = math.sqrt(v[i][1]^2 + v[i][2]^2)
+	worstDb = math.max(worstDb,math.abs(20*math.log(m,10) - 20*math.log(mag[i][2],10)))
+	local d = math.abs(math.deg(math.atan(v[i][2],v[i][1])) - phase[i][2]) % 360
+	worstPh = math.max(worstPh,math.min(d,360 - d))
+end
+check(worstDb < 0.01 and worstPh < 0.1,string.format("the same response as by hand (worst %.4f dB, %.3f degrees)",
+	worstDb,worstPh))
+-- and near the analytic transfer function (filter.lua's tf) in the passband. Above it switchcap itself (the states
+-- written by hand) differs from that formula by 2 to 3 dB, so only the passband is compared
+local function tf(z)
+	local nr,ni = -K1*K5*z[1],-K1*K5*z[2]	-- -K1*K5*z
+	local z2r,z2i = z[1]*z[1] - z[2]*z[2],2*z[1]*z[2]
+	local b = 2 - K4*K5 - K5*K6
+	local dr,di = z2r - b*z[1] + 1 - K5*K6,z2i - b*z[2]
+	local den = dr*dr + di*di
+	return {(nr*dr + ni*di)/den,(ni*dr - nr*di)/den}
+end
+local worst = 0
+for i = 1,#v do
+	if k[i] <= 0.003 then
+		local w = 2*math.pi*k[i]
+		local h = tf({math.cos(w),math.sin(w)})
+		local a = 20*math.log(math.sqrt(h[1]^2 + h[2]^2),10)
+		local b = 20*math.log(math.sqrt(v[i][1]^2 + v[i][2]^2),10)
+		worst = math.max(worst,math.abs(a - b))
+	end
+end
+check(worst < 0.5,string.format("near the analytic response in the passband (worst %.3f dB)",worst))
+
+-- problems are reported
+assert(prj:newSchematic("bad"))
+local bad = assert(rigeda.openSchematic("bad"))
+assert(bad:place("switchcap","C",nil,0,0))
+local ok,pr = SC.circuit(bad)
+check(not ok and table.concat(pr,"; "):find("No input",1,true),"a circuit without an input is refused")
+bad.dirty = false
+sch.dirty = false
+print(passed.." passed, "..failed.." failed")
+files.removeTree(dir)
+os.exit(failed == 0 and 0 or 1)
