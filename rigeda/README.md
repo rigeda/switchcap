@@ -30,3 +30,9 @@ response comes from the charges, clock phase by clock phase, in moments, without
 ## Tests
 
 From this folder, with rigeda beside switchcap: `lua test.lua` (or `lua test.lua <rigeda folder>`).
+
+## Example
+
+`test/biquad` (in the switchcap folder) is a rigeda project with filter.lua's biquad drawn and wired with the
+library, the net names as in filter.lua (N1 to N5) and an SCAC for a 1 MHz clock. Open it in rigeda and run
+Tools > Switched capacitor AC.
