@@ -1,0 +1,27 @@
+# switchcap
+
+Switched capacitor circuit simulation in Lua, from the charges: no SPICE. A circuit is given as its states (one per
+clock phase: the capacitors and the nodes they join) and node rules (inputs, ground, op-amp virtual grounds).
+`src/switchcap.lua` has:
+
+* `sim(states, nodeV, N, cfg, hook)`: the transient, clock phase by clock phase: every node's and capacitor's
+  voltage;
+* `freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ...)`: the frequency response (magnitude and phase
+  from f/fs = inik to fink).
+
+## In rigeda
+
+The `rigeda` folder makes switchcap a part of the [rigeda](https://github.com/rigeda/rigeda) schematic editor: draw
+the circuit with its library (capacitors, switches with their clock phases, ideal op-amps, the input) and run its
+AC and transient analyses from the Tools menu or over MCP. See [rigeda/README.md](rigeda/README.md).
+
+`test/biquad` is a rigeda project: a switched capacitor biquad low-pass filter, wired and ready to analyse.
+
+## Tests
+
+* `rigeda/test.lua` (with rigeda beside switchcap): `cd rigeda`, then `lua test.lua`.
+* `test/*.lua`: the first tests of the module.
+
+## License
+
+MIT (see `LICENSE`).
