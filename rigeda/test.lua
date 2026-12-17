@@ -196,6 +196,36 @@ if tr then
 	check(v5[#v5] < -0.9 and v5[#v5] > -1.1,"it settles near the DC gain -K1/K4 = -1 ("..v5[#v5]..")")
 end
 
+-- in the background (rigeda.jobs: a Lanes thread): the same results, progress, and a stop
+check(rigeda.jobs.threads(),"rigeda runs jobs in threads (Lanes)")
+local bg,texts = nil,{}
+rigeda.events.subscribe("jobProgress",function(_,t) texts[#texts + 1] = t end,"sctest")
+local job = SC.start("tran",sch,function(r2,p2) bg = {r2,p2} end)
+check(job and rigeda.jobs.wait(job,60),"the background transient ends"..(job and "" or ""))
+local bp = bg and bg[1] and bg[1]:plot("tran")
+local same = bp and tr and #bp:get("N5") == #tr:plot("tran"):get("N5")
+if same then
+	local a5,b5 = tr:plot("tran"):get("N5"),bp:get("N5")
+	for i = 1,#a5 do if a5[i] ~= b5[i] then same = false break end end
+end
+check(same,"the same transient as in the GUI thread"..(bg and bg[2] and (": "..table.concat(bg[2],"; ")) or ""))
+check(#texts > 0 and texts[#texts]:find("^period"),"its progress: "..tostring(texts[#texts]))
+local bga
+local ja = SC.start("ac",sch,function(r2) bga = r2 end)
+check(ja and rigeda.jobs.wait(ja,120) and bga and #bga:plot("ac"):get("N5") == #v,"the background AC analysis")
+-- a long one, stopped
+for _,inst in ipairs(sch:instances()) do
+	if inst.comp == "SCTRAN" then inst:setProperty("PERIODS","1000000") end
+end
+local stopped
+local jl = SC.start("tran",sch,function(r2,p2) stopped = {r2,p2} end)
+check(not SC.start("tran",sch),"one switchcap analysis at a time")
+rigeda.jobs.wait(jl,0.5)
+jl:stop()
+check(rigeda.jobs.wait(jl,20) and jl.state == "stopped" and stopped and stopped[2] and stopped[2].stopped,
+	"a stopped analysis ends and says so")
+rigeda.events.unsubscribeOwner("sctest")
+
 -- reset switches: an op-amp's output joined to its - input in a phase holds that node at the + input's voltage
 local function circuitOf(name,build)
 	assert(prj:newSchematic(name))

@@ -23,7 +23,12 @@
 --   analyse([sch])     runs the AC analysis: the results (as the ngspice plugin's: plots, plot(kind), Plot:get) or nil
 --                      and the problems
 --   transient([sch])   runs the transient analysis: the results (a "tran" plot) or nil and the problems
+--   start(kind[, sch][, onDone])  runs "ac" or "tran" in the background (rigeda.jobs: the window stays live, the
+--                      status bar shows the progress, Tools > Stop background jobs ends it): the job, or nil and the
+--                      problems. onDone(results) or onDone(nil, problems). The Tools menu items use it
+--   describe([sch][, kind])  the plain data of an analysis (core.lua's desc), or nil and the problems
 --   waveform(text)     the function of time of a TRAN text (SPICE form or Lua expression), or nil and the problem
+-- The computing part is core.lua (no rigeda: it runs in the background thread too).
 --   value(text)        a number from a value: 1p, 0.5p, 100f, 2e-12, 1meg
 local pluginName,folder = ...
 
@@ -36,32 +41,13 @@ local P = {
 local R
 local settings = {}
 
--- switchcap itself, next to this folder (../../src)
-local function switchcap()
-	local src = (folder or "."):gsub("[/\\]rigeda[/\\]plugin$","").."/src/?.lua"
-	if not package.path:find(src,1,true) then
-		package.path = src..";"..package.path
-	end
-	return require("switchcap")
-end
+-- switchcap itself, next to this folder (../../src): core.lua loads it from there
+local SRC = (folder or "."):gsub("[/\\]rigeda[/\\]plugin$","").."/src/?.lua"
 
-local SUFFIX = {f = 1e-15,p = 1e-12,n = 1e-9,u = 1e-6,m = 1e-3,k = 1e3,meg = 1e6,g = 1e9,t = 1e12}
-
-function P.value(text)
-	text = tostring(text or ""):lower():gsub("%s","")
-	local num,rest = text:match("^([%d%.%+%-e]+)(%a*)")
-	local v = tonumber(num)
-	if not v then
-		-- a number then letters: 1e-12 reads whole; 2p reads 2 and p
-		num,rest = text:match("^([%d%.]+)(%a*)")
-		v = tonumber(num)
-	end
-	if not v then return nil end
-	rest = rest or ""
-	local mul = SUFFIX[rest:sub(1,3)] or SUFFIX[rest:sub(1,1)] or 1
-	if rest:sub(1,3) == "meg" then mul = 1e6 end
-	return v*mul
-end
+-- the computing part (plain data in and out: it runs in background threads too)
+local core = dofile((folder or ".").."/core.lua")
+P.value = core.value
+P.waveform = core.waveform
 
 ------------------------------------------------------------------------------------------------------------------------
 -- The schematic to switchcap's circuit
@@ -253,33 +239,24 @@ function P.circuit(sch,kind)
 		end
 		states[ph] = state
 	end
-	-- the node rules
-	local nodeV = {G = function() return 0 end}
+	-- the node rules (plain data: core.nodeV makes switchcap's nodeV of them)
+	local rules = {{node = "G",kind = "const",value = 0}}
 	if input and input.node then
-		nodeV[input.node] = function() return 0 end
+		rules[#rules + 1] = {node = input.node,kind = "input"}
 	end
 	for _,o in ipairs(opamps) do
 		if o.minus and o.out then
-			local out,level = o.out,o.level
-			if level and level ~= "G" then
-				-- + on the input: the - input follows it
-				nodeV[o.minus] = function(_,vnodes) return vnodes[#vnodes][level] or 0,out end
-			else
-				nodeV[o.minus] = function() return 0,out end
+			rules[#rules + 1] = {node = o.minus,kind = "vg",out = o.out,level = o.level}
+			local rs = {}
+			for ph,outs in pairs(reset) do
+				if outs[o.out] then rs[ph] = true end
 			end
-			-- the output keeps the value solved for it; in a phase where it is in a reset node it is not a node
-			-- itself: it is then at the reset node's voltage
-			nodeV[out] = function(stateNum,vnodes)
-				local v = vnodes[#vnodes]
-				if reset[stateNum] and reset[stateNum][out] then
-					return level and level ~= "G" and v[level] or 0
-				end
-				return v[out]
-			end
+			rules[#rules + 1] = {node = o.out,kind = "out",out = o.out,level = o.level,reset = rs}
 		else
 			problem(o.name..": its - input and output must be connected")
 		end
 	end
+	local nodeV = core.nodeV(rules)
 	local p = scac and scac.properties or {}
 	local cfg = {
 		out = p.OUT ~= "" and p.OUT or "out",
@@ -310,7 +287,7 @@ function P.circuit(sch,kind)
 	end
 	if #problems > 0 then return nil,problems end
 	return states,nodeV,{input = input.node,output = cfg.out,phases = nphases,settings = cfg,netNode = netNode,
-		grounds = grounds,wave = input.wave}
+		grounds = grounds,wave = input.wave,rules = rules}
 end
 
 ------------------------------------------------------------------------------------------------------------------------
@@ -340,222 +317,123 @@ function Results:plot(kind)
 	end
 end
 
-function P.analyse(sch)
-	sch = sch or R.schematic()
-	local states,nodeV,info = P.circuit(sch)
+-- The plain data of an analysis (core.lua's desc), or nil and the problems
+function P.describe(sch,kind)
+	kind = kind or "ac"
+	local states,nodeV,info = P.circuit(sch,kind)
 	if not states then return nil,nodeV end
-	local sc = switchcap()
-	local c = info.settings
-	local ok,mag,phase = pcall(sc.freqResp,states,nodeV,info.input,info.output,c.nsettle,c.fstart,c.fstop,c.ppd,1,nil,
-		{simMode = 1})
-	if not ok then return nil,{"switchcap: "..tostring(mag)} end
-	if not mag then return nil,{"switchcap: "..tostring(phase)} end
-	local f,v = {},{}
-	for i = 1,#mag do
-		local k,m,deg = mag[i][1],mag[i][2],phase[i][2]
-		f[i] = c.fs and k*c.fs or k
-		v[i] = {m*math.cos(math.rad(deg)),m*math.sin(math.rad(deg))}
+	if kind == "tran" then
+		local ok,msg = core.waveform(info.wave)
+		if not ok then return nil,{"VIN TRAN: "..msg} end
 	end
-	local plot = setmetatable({kind = "ac",complex = true,points = #f,
-		name = "Switched capacitor AC"..(c.fs and "" or " (frequency as f/fs)"),
-		vars = {{name = "frequency",type = "frequency"},{name = "v("..info.output..")",type = "voltage"}},
-		values = {f,v}},Plot)
-	local res = setmetatable({plots = {plot},problems = {},circuit = {states = states,info = info}},Results)
+	return {kind = kind,src = SRC,states = states,rules = info.rules,input = info.input,output = info.output,
+		settings = info.settings,netNode = info.netNode,grounds = info.grounds,wave = info.wave},info
+end
+
+-- The results of core's output
+local function results(sch,desc,info,out)
+	local c = desc.settings
+	local plot
+	if desc.kind == "tran" then
+		local vars,values = {{name = "time",type = "time"}},{out.time}
+		for j,net in ipairs(out.nets) do
+			vars[#vars + 1] = {name = "v("..net..")",type = "voltage"}
+			values[#values + 1] = out.columns[j]
+		end
+		plot = setmetatable({kind = "tran",points = #out.time,
+			name = "Switched capacitor transient"..(c.fs and "" or " (time in clock periods)"),
+			vars = vars,values = values},Plot)
+	else
+		plot = setmetatable({kind = "ac",complex = true,points = #out.f,
+			name = "Switched capacitor AC"..(c.fs and "" or " (frequency as f/fs)"),
+			vars = {{name = "frequency",type = "frequency"},{name = "v("..desc.output..")",type = "voltage"}},
+			values = {out.f,out.v}},Plot)
+	end
+	local res = setmetatable({plots = {plot},problems = {},circuit = {states = desc.states,info = info}},Results)
 	P.last = res
 	R.events.emit("simulationDone",sch,res)
 	return res
 end
 
-------------------------------------------------------------------------------------------------------------------------
--- The transient
-
--- The arguments of a SPICE form: numbers with suffixes, separated by spaces or commas
-local function args(text)
-	local out = {}
-	for a in text:gmatch("[^%s,]+") do
-		local v = P.value(a)
-		if not v or not a:lower():match("^[%d%.%+%-e]+%a*$") then return nil,"not a number: "..a end
-		out[#out + 1] = v
-	end
-	return out
+local function runNow(sch,kind)
+	sch = sch or R.schematic()
+	local desc,info = P.describe(sch,kind)
+	if not desc then return nil,info end
+	local ok,out,msg = pcall(core.run,desc)
+	if not ok then return nil,{"switchcap: "..tostring(out)} end
+	if not out then return nil,{msg} end
+	return results(sch,desc,info,out)
 end
 
-local SPICE = {}
-function SPICE.SIN(a)	-- VO VA FREQ TD THETA PHASE
-	local vo,va,f,td,theta,ph = a[1] or 0,a[2] or 0,a[3] or 0,a[4] or 0,a[5] or 0,a[6] or 0
-	return function(t)
-		if t < td then return vo + va*math.sin(math.rad(ph)) end
-		return vo + va*math.exp(-(t - td)*theta)*math.sin(2*math.pi*f*(t - td) + math.rad(ph))
-	end
-end
-function SPICE.PULSE(a)	-- V1 V2 TD TR TF PW PER
-	local v1,v2,td,tr,tf,pw,per = a[1] or 0,a[2] or 0,a[3] or 0,a[4] or 0,a[5] or 0,a[6],a[7]
-	return function(t)
-		if t < td then return v1 end
-		local x = t - td
-		if per and per > 0 then x = x % per end
-		if x < tr then return v1 + (v2 - v1)*x/tr end
-		x = x - tr
-		if not pw or x < pw then return v2 end
-		x = x - pw
-		if x < tf then return v2 + (v1 - v2)*x/tf end
-		return v1
-	end
-end
-function SPICE.PWL(a)	-- T1 V1 T2 V2 ...
-	if #a < 2 or #a % 2 ~= 0 then return nil,"PWL needs pairs of time and value" end
-	return function(t)
-		if t <= a[1] then return a[2] end
-		for i = 3,#a,2 do
-			if t <= a[i] then
-				local t0,v0,t1,v1 = a[i-2],a[i-1],a[i],a[i+1]
-				return t1 > t0 and v0 + (v1 - v0)*(t - t0)/(t1 - t0) or v1
-			end
-		end
-		return a[#a]
-	end
-end
-function SPICE.EXP(a)	-- V1 V2 TD1 TAU1 TD2 TAU2
-	local v1,v2,td1,tau1,td2,tau2 = a[1] or 0,a[2] or 0,a[3] or 0,a[4] or 1,a[5],a[6] or 1
-	return function(t)
-		if t < td1 then return v1 end
-		local v = v1 + (v2 - v1)*(1 - math.exp(-(t - td1)/tau1))
-		if td2 and t >= td2 then v = v + (v1 - v2)*(1 - math.exp(-(t - td2)/tau2)) end
-		return v
-	end
-end
-
--- The environment of a Lua expression: the math functions without math., pi, and t (and n, fs) set per call
-local function exprEnv()
-	local env = {}
-	for k,v in pairs(math) do env[k] = v end
-	env.math = math
-	return env
-end
-
--- The function of time t of a TRAN text, or nil and the problem. Empty: a 1 V step at t = 0
-function P.waveform(text)
-	text = tostring(text or ""):match("^%s*(.-)%s*$")
-	if text == "" then return function() return 1 end end
-	if text:lower():match("^[%d%.%+%-e]+%a*$") and P.value(text) then
-		local v = P.value(text)
-		return function() return v end
-	end
-	local name,inner = text:match("^(%a+)%s*%((.*)%)$")
-	if name and SPICE[name:upper()] then
-		local a,msg = args(inner)
-		if not a then return nil,name:upper()..": "..msg end
-		return SPICE[name:upper()](a)
-	end
-	-- a Lua expression of t
-	local env = exprEnv()
-	local fn,msg = load("return "..text,"=TRAN","t",env)
-	if not fn then return nil,"not a SPICE form (a value, SIN, PULSE, PWL, EXP) nor a Lua expression: "..tostring(msg) end
-	local function w(t,n,fs)
-		env.t,env.n,env.fs = t,n,fs
-		local v = fn()
-		if type(v) ~= "number" then error("the expression gives "..type(v)..", not a number",0) end
-		return v
-	end
-	local ok,res = pcall(w,0,0,1)
-	if not ok then return nil,"the expression at t = 0: "..tostring(res) end
-	return w
+function P.analyse(sch)
+	return runNow(sch,"ac")
 end
 
 function P.transient(sch)
+	return runNow(sch,"tran")
+end
+
+-- The body of the background job: loads core.lua in the thread and runs the analysis
+local JOB = [[
+local progress,corefile,desc = ...
+local core = dofile(corefile)
+local out,msg = core.run(desc,progress)
+if not out then error(msg,0) end
+return out
+]]
+
+function P.start(kind,sch,onDone)
 	sch = sch or R.schematic()
-	local states,nodeV,info = P.circuit(sch,"tran")
-	if not states then return nil,nodeV end
-	local wave,msg = P.waveform(info.wave)
-	if not wave then return nil,{"VIN TRAN: "..msg} end
-	local sc = switchcap()
-	local c = info.settings
-	local np = #states
-	local fs = c.fs or 1
-	-- the input: time t of clock state i (simMode 1: period = (i + np - 1)/np, the first state at t = 0)
-	nodeV[info.input] = function(_,_,period)
-		return wave((period - 1)/fs,period - 1,c.fs)
+	local desc,info = P.describe(sch,kind)
+	if not desc then
+		if onDone then onDone(nil,info) end
+		return nil,info
 	end
-	local ok,vcomps,vnodes = pcall(sc.sim,states,nodeV,c.periods*np,{simMode = 1})
-	if not ok then return nil,{"switchcap: "..tostring(vcomps)} end
-	if not vcomps then return nil,{"switchcap: "..tostring(vnodes)} end
-	-- the nets: the ones asked, else every net with a node (ground left out), the input first
-	local nets = c.nets
-	if #nets == 0 then
-		local seen = {}
-		for ph = 1,np do
-			for net in pairs(info.netNode[ph] or {}) do
-				if not seen[net] and not info.grounds[net] then
-					seen[net] = true
-					nets[#nets + 1] = net
-				end
+	local name = kind == "tran" and "switchcap transient" or "switchcap AC"
+	local job,msg = R.jobs.start{name = name,key = "switchcap",body = JOB,args = {folder.."/core.lua",desc},
+		onDone = function(j,ok,out)
+			if not onDone then return end
+			if j.state == "stopped" then
+				onDone(nil,{"The analysis was stopped",stopped = true})
+			elseif not ok then
+				onDone(nil,{"switchcap: "..tostring(out)})
+			else
+				onDone(results(sch,desc,info,out))
 			end
-		end
-		table.sort(nets,function(a,b)
-			if a == info.input or b == info.input then return a == info.input and b ~= info.input end
-			return a < b
-		end)
+		end}
+	if not job then
+		if onDone then onDone(nil,{msg}) end
+		return nil,{msg}
 	end
-	-- each clock state's value held through the state: two points per state (its start and its end)
-	local dt = 1/(np*fs)
-	local time = {}
-	local values = {time}
-	local vars = {{name = "time",type = "time"}}
-	for _,net in ipairs(nets) do
-		vars[#vars + 1] = {name = "v("..net..")",type = "voltage"}
-		values[#values + 1] = {}
+	return job
+end
+
+local function report(res,problems)
+	if problems and problems.stopped then return end		-- the status bar says it
+	for i,p in ipairs(problems or {}) do
+		if i > 20 then break end
+		R.report("warning",p)
 	end
-	local last = {}
-	for i = 1,#vnodes do
-		local t0 = (i - 1)*dt
-		time[#time + 1] = t0
-		time[#time + 1] = t0 + dt
-		local ph = (i - 1) % np + 1
-		for j,net in ipairs(nets) do
-			local node = info.netNode[ph] and info.netNode[ph][net]
-			local v = node and vnodes[i][node]
-			if v == nil and info.grounds[net] then v = 0 end
-			if v == nil then v = last[j] or 0 end	-- a net on no capacitor in this phase: its last value
-			last[j] = v
-			local col = values[j + 1]
-			col[#col + 1] = v
-			col[#col + 1] = v
+	if res then
+		local pl = res.plots[1]
+		if pl.kind == "tran" then
+			R.report("info","Switched capacitor transient: "..res.circuit.info.settings.periods.." clock periods, "..
+				(#pl.vars - 1).." nets ("..pluginName..")")
+		else
+			R.report("info","Switched capacitor AC: "..pl.points.." frequencies, "..res.circuit.info.phases..
+				" phases ("..pluginName..")")
 		end
 	end
-	local plot = setmetatable({kind = "tran",points = #time,
-		name = "Switched capacitor transient"..(c.fs and "" or " (time in clock periods)"),
-		vars = vars,values = values},Plot)
-	local res = setmetatable({plots = {plot},problems = {},circuit = {states = states,info = info}},Results)
-	P.last = res
-	R.events.emit("simulationDone",sch,res)
-	return res
 end
 
 function P.init(rigeda,s)
 	R = rigeda
 	settings = s or {}
 	R.gui.addMenu("&Tools","Switched capacitor &AC (switchcap)",function()
-		local res,problems = P.analyse()
-		for i,p in ipairs(problems or {}) do
-			if i > 20 then break end
-			R.report("warning",p)
-		end
-		if res then
-			local pl = res.plots[1]
-			R.report("info","Switched capacitor AC: "..pl.points.." frequencies, "..res.circuit.info.phases..
-				" phases ("..pluginName..")")
-		end
+		P.start("ac",nil,report)
 	end)
 	R.gui.addMenu("&Tools","Switched capacitor &transient (switchcap)",function()
-		local res,problems = P.transient()
-		for i,p in ipairs(problems or {}) do
-			if i > 20 then break end
-			R.report("warning",p)
-		end
-		if res then
-			R.report("info","Switched capacitor transient: "..res.circuit.info.settings.periods.." clock periods, "..
-				(#res.plots[1].vars - 1).." nets ("..pluginName..")")
-		end
+		P.start("tran",nil,report)
 	end)
 end
 
