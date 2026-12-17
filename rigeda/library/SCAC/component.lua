@@ -33,7 +33,7 @@ return {
 			name = "PPD",
 		},
 		{
-			default = "200",
+			default = "1000",
 			description = "Clock states to let the circuit settle before measuring",
 			name = "NSETTLE",
 		},

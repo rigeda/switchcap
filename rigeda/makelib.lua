@@ -103,7 +103,7 @@ local comps = {
 			{name = "FSTART",default = "0.001",description = "First frequency, as f/fs (below 0.5)"},
 			{name = "FSTOP",default = "0.5",description = "Last frequency, as f/fs (0.5 at most)"},
 			{name = "PPD",default = "20",description = "Points per decade"},
-			{name = "NSETTLE",default = "200",description = "Clock states to let the circuit settle before measuring"},
+			{name = "NSETTLE",default = "1000",description = "Clock states to let the circuit settle before measuring"},
 		},
 		symbol = {
 			rects = {{0,-6,8,2}},

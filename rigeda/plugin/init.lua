@@ -271,7 +271,7 @@ function P.circuit(sch)
 		fstart = tonumber(p.FSTART) or 0.001,
 		fstop = tonumber(p.FSTOP) or 0.5,
 		ppd = tonumber(p.PPD) or 20,
-		nsettle = tonumber(p.NSETTLE) or 200,
+		nsettle = tonumber(p.NSETTLE) or 1000,
 	}
 	if not forced[cfg.out] then
 		local seen
