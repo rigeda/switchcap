@@ -93,7 +93,7 @@ local res,problems = SC.analyse(sch)
 check(res,"analysed: "..table.concat(problems or {},"; "))
 check(events[1] == res,"simulationDone sent")
 local pl = res and res:plot("ac")
-local v,k = pl:get("N5")
+local v = pl:get("N5")
 check(v and #v > 20,"the response of v(N5)")
 
 -- the same with filter.lua's states written by hand
@@ -123,27 +123,37 @@ for i = 1,math.min(#mag,#v) do
 end
 check(worstDb < 0.01 and worstPh < 0.1,string.format("the same response as by hand (worst %.4f dB, %.3f degrees)",
 	worstDb,worstPh))
--- and near the analytic transfer function (filter.lua's tf) in the passband. Above it switchcap itself (the states
--- written by hand) differs from that formula by 2 to 3 dB, so only the passband is compared
+-- and the transfer function of the circuit, from the charges at the two virtual grounds (N2 and N4), sampled in
+-- phase 1:
+--   N4: K6*C2*(V5(n+1) - V5(n)) = K5*C2*V3(n)                       (C2's value is K6*C2)
+--   N2: C1*V3(n+1/2) + K6*C1*V5(n+1/2) = C1*V3(n) + K6*C1*V5(n)     (phase 2)
+--       C1*V3(n+1) + (K6 + K4)*C1*V5(n+1) + K1*C1*V1(n+1) = C1*V3(n+1/2) + K6*C1*V5(n+1/2)
+--   H(z) = V5/V1 = -K1*K5*z / (K6*(z - 1)*(z - 1 + K5) + K4*K5*z)
+-- (filter.lua's formula, -K1*K5*z / (z^2 - (2 - K4*K5 - K5*K6)*z + 1 - K5*K6), is this one with C2 in place of
+-- K6*C2.) Over the whole band, magnitude and phase. switchcap on the circuit read from the schematic, settled for
+-- 1000 clock states: at 100 the start-up transient is still there, which shows where the response is small (2.5 dB
+-- off at -60 dB)
+local fstates,fnodeV = SC.circuit(sch)
+local fmag,fphase = sc.freqResp(fstates,fnodeV,"N1","N5",1000,0.001,0.5,10,1,nil,{simMode = 1})
+local function cmul(p,q) return {p[1]*q[1] - p[2]*q[2],p[1]*q[2] + p[2]*q[1]} end
+local function cdiv(p,q)
+	local d = q[1]^2 + q[2]^2
+	return {(p[1]*q[1] + p[2]*q[2])/d,(p[2]*q[1] - p[1]*q[2])/d}
+end
 local function tf(z)
-	local nr,ni = -K1*K5*z[1],-K1*K5*z[2]	-- -K1*K5*z
-	local z2r,z2i = z[1]*z[1] - z[2]*z[2],2*z[1]*z[2]
-	local b = 2 - K4*K5 - K5*K6
-	local dr,di = z2r - b*z[1] + 1 - K5*K6,z2i - b*z[2]
-	local den = dr*dr + di*di
-	return {(nr*dr + ni*di)/den,(ni*dr - nr*di)/den}
+	local d = cmul({z[1] - 1,z[2]},{z[1] - 1 + K5,z[2]})
+	return cdiv({-K1*K5*z[1],-K1*K5*z[2]},{K6*d[1] + K4*K5*z[1],K6*d[2] + K4*K5*z[2]})
 end
-local worst = 0
-for i = 1,#v do
-	if k[i] <= 0.003 then
-		local w = 2*math.pi*k[i]
-		local h = tf({math.cos(w),math.sin(w)})
-		local a = 20*math.log(math.sqrt(h[1]^2 + h[2]^2),10)
-		local b = 20*math.log(math.sqrt(v[i][1]^2 + v[i][2]^2),10)
-		worst = math.max(worst,math.abs(a - b))
-	end
+local worst,worstP = 0,0
+for i = 1,#fmag do
+	local w = 2*math.pi*fmag[i][1]
+	local h = tf({math.cos(w),math.sin(w)})
+	worst = math.max(worst,math.abs(20*math.log(math.sqrt(h[1]^2 + h[2]^2),10) - 20*math.log(fmag[i][2],10)))
+	local d = math.abs(math.deg(math.atan(h[2],h[1])) - fphase[i][2]) % 360
+	worstP = math.max(worstP,math.min(d,360 - d))
 end
-check(worst < 0.5,string.format("near the analytic response in the passband (worst %.3f dB)",worst))
+check(#fmag > 20 and worst < 0.01 and worstP < 0.1,string.format(
+	"the transfer function of the circuit over the whole band (worst %.4f dB, %.3f degrees)",worst,worstP))
 
 -- reset switches: an op-amp's output joined to its - input in a phase holds that node at the + input's voltage
 local function circuitOf(name,build)

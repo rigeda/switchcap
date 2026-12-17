@@ -19,7 +19,8 @@ response comes from the charges, clock phase by clock phase, in moments, without
 * `makelib.lua` makes the library's components (with rigeda's `tools/symbols.lua`); `library/library.lua` is
   written by hand.
 * `test.lua`: the biquad of filter.lua drawn with the library gives the same response as switchcap on the states
-  written by hand.
+  written by hand, and follows the circuit's transfer function (derived from the charges) over the whole band:
+  H(z) = -K1*K5*z / (K6*(z - 1)*(z - 1 + K5) + K4*K5*z). Also reset switches and the problems reported.
 
 ## Use
 
