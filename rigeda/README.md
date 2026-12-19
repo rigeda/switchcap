@@ -53,3 +53,23 @@ Tools > Switched capacitor > Simulate.
 `biquad_tran` in the same project is the filter with 0.6p switched capacitors (corner at fs/20) and an SCTRAN:
 a 40 kHz sine at a 1 MHz clock, 400 clock periods, N1 and N5 kept. Open it and run the same command for the
 transient.
+
+<!-- API -->
+
+## API
+
+Made from the comments in the source (the same text `help("switchcap")` shows in the Lua terminal) by rigeda's `tools/pluginreadme.lua`.
+
+```lua
+local switchcap = rigeda.plugins.get("switchcap")
+```
+
+* `switchcap.analyse([sch])`: runs the AC analysis: the results (as the ngspice plugin's: plots, plot(kind), Plot:get) or nil and the problems
+* `switchcap.circuit([sch][, kind])`: switchcap's states, nodeV and {input=, output=, phases=, settings=, netNode=, wave=}, or nil and the problems. kind: "ac" (default: needs an SCAC) or "tran" (needs an SCTRAN). netNode[phase][net]: the node of a net in a phase; wave: VIN's TRAN text
+* `switchcap.describe(sch, kind)`: The plain data of an analysis (core.lua's desc), or nil and the problems
+* `switchcap.kinds(sch)`: The analyses the schematic asks for: "ac" for an SCAC part, "tran" for an SCTRAN part
+* `switchcap.simulate([sch])`: runs every analysis the schematic has (SCAC, SCTRAN): the results (one plot each), or nil and the problems
+* `switchcap.start([kind][, sch][, onDone])`: runs in the background (rigeda.jobs: the window stays live, the status bar shows the progress, Tools > Stop background jobs ends it) the analysis kind ("ac" or "tran"), or without kind every analysis the schematic has: the job, or nil and the problems. onDone(results) or onDone(nil, problems). Tools > Switched capacitor > Simulate uses it
+* `switchcap.transient([sch])`: runs the transient analysis: the results (a "tran" plot) or nil and the problems
+* `switchcap.value(text)`: a number from a value: 1p, 0.5p, 100f, 2e-12, 1meg
+* `switchcap.waveform(text)`: The function of time t (and n, the clock period, and fs) of a TRAN text, or nil and the problem. Empty: a 1 V step at t = 0. A value, SIN, PULSE, PWL, EXP, or a Lua expression of t with the math functions (sin, pi ...)
