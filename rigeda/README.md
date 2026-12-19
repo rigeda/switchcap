@@ -8,7 +8,7 @@ response comes from the charges, clock phase by clock phase, in moments, without
     list such as 1,3), **OPAMP** ideal op-amp, always in negative feedback (its - input is held at its + input's voltage by its
     output; + to ground or to the input),
     **VIN** the input (+ is the input node, - to ground; TRAN its waveform in a transient), **GND** ground,
-  * **SCAC** the analysis: OUT (the output net), FS (the clock in Hz; empty: frequencies as f/fs), FSTART and
+  * **SCAC** the analysis: OUT (the output net: an op-amp's output or any other net), FS (the clock in Hz; empty: frequencies as f/fs), FSTART and
     FSTOP (as f/fs, at most 0.5), PPD (points per decade), NSETTLE (clock states to settle),
   * **SCTRAN** the transient: FS (the clock in Hz; empty: the time is in clock periods), PERIODS (clock periods to
     run), NETS (the nets to keep; empty: all).

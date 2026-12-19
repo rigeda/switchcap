@@ -326,6 +326,56 @@ check(not okS and table.concat(prS,"; "):find("would hold different voltages",1,
 	"an op-amp output joined to ground is refused")
 short.dirty = false
 
+-- an output that is no op-amp's output: a passive low-pass, CS takes the input in phase 1 and shares its charge with
+-- CL in phase 2. OUT is then a node of its own in each phase (p1:OUT, p2:OUT): the AC analysis reads it in each
+-- phase, the same response as the states written by hand with OUT in both
+local passive = circuitOf("passive",function(p)
+	p("VIN","V1",nil,{P = "N1",N = "0"})
+	p("SW","S1",{PHASE = "1"},{["1"] = "N1",["2"] = "X"})
+	p("SW","S2",{PHASE = "2"},{["1"] = "X",["2"] = "OUT"})
+	p("C","CS",{VALUE = "1p"},{["1"] = "X",["2"] = "0"})
+	p("C","CL",{VALUE = "4p"},{["1"] = "OUT",["2"] = "0"})
+	p("SCAC",nil,{OUT = "OUT",FS = "",FSTART = "0.001",FSTOP = "0.5",PPD = "5",NSETTLE = "200"})
+end)
+local ps = SC.circuit(passive)
+check(ps and capIn(ps[1],"CL").n1 ~= "OUT" and capIn(ps[2],"CL").n1 ~= "OUT",
+	"the passive output is a node named by its phase ("..
+	(ps and capIn(ps[1],"CL").n1.." and "..capIn(ps[2],"CL").n1 or "?")..")")
+local pres,prp = SC.analyse(passive)
+if check(pres,"the passive low-pass: analysed ("..table.concat(prp or {},"; ")..")") then
+	local pv = pres:plot("ac"):get("OUT")
+	local hs = {
+		{{name = "CS",n1 = "N1",n2 = "G",val = 1e-12},{name = "CL",n1 = "OUT",n2 = "G",val = 4e-12}},
+		{{name = "CS",n1 = "OUT",n2 = "G",val = 1e-12},{name = "CL",n1 = "OUT",n2 = "G",val = 4e-12}},
+	}
+	local hv = {N1 = function() return 0 end,G = function() return 0 end}
+	local hm,hp = sc.freqResp(hs,hv,"N1","OUT",200,0.001,0.5,5,1,nil,{simMode = 1})
+	local wd,wp = 0,0
+	for i = 1,math.min(#hm,#pv) do
+		local m = math.sqrt(pv[i][1]^2 + pv[i][2]^2)
+		wd = math.max(wd,math.abs(20*math.log(m,10) - 20*math.log(hm[i][2],10)))
+		local d = math.abs(math.deg(math.atan(pv[i][2],pv[i][1])) - hp[i][2]) % 360
+		wp = math.max(wp,math.min(d,360 - d))
+	end
+	check(#pv == #hm and #pv > 10 and wd < 0.01 and wp < 0.1,string.format(
+		"the passive low-pass: the same response as by hand (worst %.4f dB, %.3f degrees)",wd,wp))
+	-- freqResp leaves the nodeV it is given as it was: a second call with the same table gives the same response.
+	-- (A sweep that ends below 0.5: a test tone left on the input from the first call, at its last frequency, would
+	-- put 0.24 dB on the second)
+	local n1 = hv.N1
+	local am,ap = sc.freqResp(hs,hv,"N1","OUT",200,0.001,0.1,5,1,nil,{simMode = 1})
+	local bm2,bp2 = sc.freqResp(hs,hv,"N1","OUT",200,0.001,0.1,5,1,nil,{simMode = 1})
+	local unchanged = hv.N1 == n1 and #bm2 == #am
+	for i = 1,#am do
+		if not (bm2[i] and bm2[i][2] == am[i][2] and bp2[i][2] == ap[i][2]) then unchanged = false end
+	end
+	check(unchanged,"freqResp does not change its nodeV: a second call gives the same response")
+	-- an output that is no node where it is read is reported
+	local bm,bmsg = sc.freqResp(hs,hv,"N1","NONE",200,0.001,0.5,5,1,nil,{simMode = 1})
+	check(not bm and tostring(bmsg):find("NONE",1,true),"freqResp: an output that is not a node is reported")
+end
+passive.dirty = false
+
 -- problems are reported
 assert(prj:newSchematic("bad"))
 local bad = assert(rigeda.openSchematic("bad"))

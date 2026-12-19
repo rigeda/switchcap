@@ -4,6 +4,7 @@ local modname = ...
 local math = math
 local pairs = pairs
 local type = type
+local tostring = tostring
 
 require("LuaMath")
 local data = require("stat.data")
@@ -281,7 +282,9 @@ end
 -- states is the circuit description in states as described in the sim function above
 -- nodeV is the node voltage description
 -- inp is the input node where the input is applied to the circuit - if inp is not in the nodeV mapping then the default value is set to 0
--- out is the output node where the output comes from
+-- out is the output node where the output comes from, or a table of the output node in each state
+--   ({[stateNum] = node}) for an output that is not the same node in every state. The output is read in the
+--   states the response samples (simMode 1: one state per period); there it must be a node (else nil and the problem)
 -- Nsettle is the number of states to sample for the circuit to settle to steady state. Note this is not the time period.
 -- inik is the initial value of k
 -- fink is the final value of k
@@ -289,6 +292,7 @@ end
 -- ss is the optional small signal input amplitude added to the output. If not given it is taken as 1.
 -- statfunc if given then it is called with progress
 -- cfg is the configuration array as described in the sim function
+-- nodeV is not changed: the test tone is added to the input on a copy of it
 function freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ss, statfunc,cfg)
 	if inik > 0.5 or fink > 0.5 then
 		return nil, "Initial and final values of k should be < 0.5"
@@ -384,7 +388,17 @@ function freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ss, statfun
 	local function inpGen(stateNum,vnodes,i)
 		return inpS(stateNum,vnodes,i) + ss*math.cos(2*math.pi*k*i)		-- Because cos gives the right signal for k = 1/2
 	end
-	nodeV[inp] = inpGen
+	-- a copy of nodeV with the test tone on the input, so that the caller's nodeV stays as it was
+	local nodeVIn = {}
+	for node,fn in pairs(nodeV) do nodeVIn[node] = fn end
+	nodeVIn[inp] = inpGen
+	-- the output node of a state
+	local outOf
+	if type(out) == "table" then
+		outOf = function(stateNum) return out[stateNum] end
+	else
+		outOf = function() return out end
+	end
 
 	local inikd = inik	-- Initial k for the decade
 	local doStatus
@@ -412,7 +426,7 @@ function freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ss, statfun
 			else
 				N = Nsettle + math.floor(10/k)
 			end
-			local vcomps,vnodes = sim(states,nodeV,N,cfg)
+			local vcomps,vnodes = sim(states,nodeVIn,N,cfg)
 			-- Get the voltage waveforms for inp and out from Nsettle + 1 to N
 			local vout = {}
 			local vinp = {}
@@ -426,7 +440,10 @@ function freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ss, statfun
 					vo = vo + vcomps[paths[stateNum][j][1]][i]*paths[stateNum][j][2]
 				end
 				]=]
-				vout[ind] = vnodes[i][out] --vo
+				vout[ind] = vnodes[i][outOf(stateNum)] --vo
+				if vout[ind] == nil and (simMode ~= 1 or (ind - 1) % #states == 0) then
+					return nil, "The output "..tostring(outOf(stateNum)).." is not a node in state "..stateNum
+				end
 				vinp[ind] = vnodes[i][inp]
 				stateNum = stateNum + 1
 				if stateNum > #states then

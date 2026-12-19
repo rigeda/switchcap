@@ -7,7 +7,8 @@ clock phase: the capacitors and the nodes they join) and node rules (inputs, gro
 * `sim(states, nodeV, N, cfg, hook)`: the transient, clock phase by clock phase: every node's and capacitor's
   voltage;
 * `freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ...)`: the frequency response (magnitude and phase
-  from f/fs = inik to fink).
+  from f/fs = inik to fink). out is a node, or a table of the output's node in each state; nodeV is left as it
+  was (the test tone goes on a copy).
 
 ## In rigeda
 
