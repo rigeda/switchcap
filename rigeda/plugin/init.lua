@@ -9,7 +9,7 @@
 --     the input, "<output node>"). The op-amp is always in negative feedback
 --   * a phase whose switches join an op-amp's output to its own - input (a reset switch) holds that node at the
 --     voltage of its + input: the node is ground (G), or the input when + goes to the input
--- Tools > Switched capacitor simulation (switchcap) runs the analyses the schematic's analysis parts ask for, in the
+-- Tools > Switched capacitor > Simulate runs the analyses the schematic's analysis parts ask for, in the
 -- background, and sends their results together (simulationDone):
 --   * an SCAC part: switchcap's freqResp with its settings (output net, clock, sweep): an AC plot, which the
 --     waveform viewer shows in dB on a log axis
@@ -31,7 +31,7 @@
 --   start([kind][, sch][, onDone])  runs in the background (rigeda.jobs: the window stays live, the status bar shows
 --                      the progress, Tools > Stop background jobs ends it) the analysis kind ("ac" or "tran"), or
 --                      without kind every analysis the schematic has: the job, or nil and the problems.
---                      onDone(results) or onDone(nil, problems). Tools > Switched capacitor simulation uses it
+--                      onDone(results) or onDone(nil, problems). Tools > Switched capacitor > Simulate uses it
 --   describe([sch][, kind])  the plain data of an analysis (core.lua's desc), or nil and the problems
 --   waveform(text)     the function of time of a TRAN text (SPICE form or Lua expression), or nil and the problem
 -- The computing part is core.lua (no rigeda: it runs in the background thread too).
@@ -40,7 +40,9 @@ local pluginName,folder = ...
 
 local P = {
 	_VERSION = "0.1",
-	_DESCRIPTION = "Switched capacitor AC analysis with switchcap: Bode plots from the charges, phase by phase",
+	_DESCRIPTION = "Switched capacitor: AC response and transient of switched capacitor circuits with switchcap, from "..
+		"the charges, phase by phase",
+	menuTitle = "Switched capacitor",
 	requires = {},
 }
 
@@ -483,12 +485,12 @@ local function report(res,problems)
 	end
 end
 
--- The plugin's start: rigeda calls it when the plugin loads, with its settings. Adds Tools > Switched capacitor
--- simulation
+-- The plugin's start: rigeda calls it when the plugin loads, with its settings. Adds Tools > Switched capacitor >
+-- Simulate
 function P.init(rigeda,s)
 	R = rigeda
 	settings = s or {}
-	R.gui.addMenu("&Tools","Switched capacitor &simulation (switchcap)",function()
+	R.gui.addMenu("&Tools","&Simulate",function()
 		P.start(nil,nil,report)
 	end)
 end

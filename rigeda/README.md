@@ -15,7 +15,7 @@ response comes from the charges, clock phase by clock phase, in moments, without
   * VIN's TRAN: a value (DC), `SIN(VO VA FREQ TD THETA PHASE)`, `PULSE(V1 V2 TD TR TF PW PER)`,
     `PWL(T1 V1 T2 V2 ...)`, `EXP(V1 V2 TD1 TAU1 TD2 TAU2)` (values with suffixes: 1k, 5u, 1meg), or a Lua expression
     of t with the math functions, such as `0.5*sin(2*pi*1e3*t)` (also n, the clock period, and fs). Empty: a 1 V step.
-* `plugin/`: the rigeda plugin. Tools > Switched capacitor simulation (switchcap) runs the analyses the schematic's
+* `plugin/`: the rigeda plugin. Tools > Switched capacitor > Simulate runs the analyses the schematic's
   analysis parts ask for (SCAC, SCTRAN or both) in the background. It turns the schematic into switchcap's circuit (for each phase, the nets joined by its closed switches are one node; ground is held at 0, the input is
   driven, each op-amp's - input is a virtual ground held by its output); an SCAC runs `freqResp` and shows the
   response in rigeda's waveform viewer (in dB on a log frequency axis). A switch joining an op-amp's output to its own - input
@@ -32,13 +32,13 @@ response comes from the charges, clock phase by clock phase, in moments, without
 
 ## Use
 
-1. In rigeda, Plugins > Plugin manager > Add the folder `switchcap/rigeda/plugin` with the name `switchcap` (or in
+1. In rigeda, Tools > Plugin manager > Add the folder `switchcap/rigeda/plugin` with the name `switchcap` (or in
    the configuration: `{name = "switchcap", path = ".../switchcap/rigeda/plugin"}`). The waveform viewer plugin
    (`waves`) shows the result.
 2. Add the library `switchcap/rigeda/library` to the project (its name must be `switchcap`, or set the plugin's
    setting `library`).
 3. Draw the circuit with the library's parts, place an SCAC (set OUT) and/or an SCTRAN, then Tools > Switched
-   capacitor simulation.
+   capacitor > Simulate.
 
 ## Tests
 
@@ -48,7 +48,7 @@ From this folder, with rigeda beside switchcap: `lua test.lua` (or `lua test.lua
 
 `test/biquad` (in the switchcap folder) is a rigeda project with filter.lua's biquad drawn and wired with the
 library, the net names as in filter.lua (N1 to N5) and an SCAC for a 1 MHz clock. Open it in rigeda and run
-Tools > Switched capacitor simulation.
+Tools > Switched capacitor > Simulate.
 
 `biquad_tran` in the same project is the filter with 0.6p switched capacitors (corner at fs/20) and an SCTRAN:
 a 40 kHz sine at a 1 MHz clock, 400 clock periods, N1 and N5 kept. Open it and run the same command for the
