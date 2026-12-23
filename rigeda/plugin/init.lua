@@ -273,7 +273,16 @@ function P.circuit(sch,kind)
 		fstop = tonumber(p.FSTOP) or 0.5,
 		ppd = tonumber(p.PPD) or 20,
 		nsettle = tonumber(p.NSETTLE) or 1000,
+		freqs = {},
 	}
+	for v in tostring(p.FREQS or ""):gmatch("[^,%s]+") do
+		local k = tonumber(v)
+		if k and k > 0 and k <= 0.5 then
+			cfg.freqs[#cfg.freqs + 1] = k
+		else
+			problem("SCAC: FREQS "..v.." should be an f/fs above 0 and 0.5 at most")
+		end
+	end
 	if kind == "ac" and not forced[cfg.out] then
 		local seen
 		for _,c in ipairs(caps) do if c.a == cfg.out or c.b == cfg.out then seen = true end end

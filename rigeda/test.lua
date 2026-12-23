@@ -373,6 +373,38 @@ if check(pres,"the passive low-pass: analysed ("..table.concat(prp or {},"; ")..
 	-- an output that is no node where it is read is reported
 	local bm,bmsg = sc.freqResp(hs,hv,"N1","NONE",200,0.001,0.5,5,1,nil,{simMode = 1})
 	check(not bm and tostring(bmsg):find("NONE",1,true),"freqResp: an output that is not a node is reported")
+	-- cfg.freqs: frequencies that are not fs/integer join the sweep in order, and match H(z) = 0.2/(z - 0.8) (CS/(CS +
+	-- CL), CL/(CS + CL)); the sweep's own points stay as they were. Through the plugin: SCAC's FREQS
+	local xm,xp = sc.freqResp(hs,hv,"N1","OUT",200,0.001,0.5,5,1,nil,{simMode = 1,freqs = {0.4,0.123}})
+	local inOrder,same,worstX = #xm == #hm + 2,true,0
+	local j = 1
+	for i = 1,#xm do
+		local k = xm[i][1]
+		if i > 1 and k <= xm[i-1][1] then inOrder = false end
+		if hm[j] and math.abs(hm[j][1] - k) < 1e-12 then
+			if xm[i][2] ~= hm[j][2] or xp[i][2] ~= hp[j][2] then same = false end
+			j = j + 1
+		elseif k == 0.4 or k == 0.123 then
+			local zr,zi = math.cos(2*math.pi*k) - 0.8,math.sin(2*math.pi*k)
+			worstX = math.max(worstX,math.abs(20*math.log(0.2/math.sqrt(zr*zr + zi*zi),10) - 20*math.log(xm[i][2],10)),
+				math.abs(-math.deg(math.atan(zi,zr)) - xp[i][2]))
+		end
+	end
+	check(inOrder and same and j - 1 == #hm and worstX < 1e-6,string.format(
+		"freqResp: cfg.freqs 0.4 and 0.123 join the sweep in order and match H(z) (worst %.2g)",worstX))
+	local scac
+	for _,inst in ipairs(passive:instances()) do if inst.comp == "SCAC" then scac = inst end end
+	scac.properties.FREQS = "0.4"
+	local fres = SC.analyse(passive)
+	local ff
+	if fres then ff = select(2,fres:plot("ac"):get("OUT")) end
+	local has
+	for _,f in ipairs(ff or {}) do if math.abs(f - 0.4) < 1e-12 then has = true end end
+	check(has and #ff == #hm + 1,"SCAC's FREQS = 0.4 adds 0.4 to the AC sweep")
+	scac.properties.FREQS = "0.6"
+	local nres,np = SC.analyse(passive)
+	check(not nres and table.concat(np or {},"; "):find("FREQS",1,true),"SCAC's FREQS above 0.5 is refused")
+	scac.properties.FREQS = ""
 end
 passive.dirty = false
 

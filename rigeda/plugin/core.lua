@@ -194,7 +194,7 @@ function core.ac(desc,progress)
 		out[ph] = node or desc.output
 	end
 	local ok,mag,phase = pcall(sc.freqResp,desc.states,nodeV,desc.input,out,c.nsettle,c.fstart,c.fstop,c.ppd,1,
-		status,{simMode = 1})
+		status,{simMode = 1,freqs = c.freqs})
 	if not ok then error(mag,0) end		-- a stopped job goes on as an error
 	if not mag then return nil,"switchcap: "..tostring(phase) end
 	local f,v = {},{}

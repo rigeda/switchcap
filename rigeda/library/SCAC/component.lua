@@ -33,6 +33,11 @@ return {
 			name = "PPD",
 		},
 		{
+			default = "",
+			description = "More frequencies to measure, as f/fs, such as 0.4 (the sweep's are fs/integer)",
+			name = "FREQS",
+		},
+		{
 			default = "1000",
 			description = "Clock states to let the circuit settle before measuring",
 			name = "NSETTLE",

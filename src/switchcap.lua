@@ -5,6 +5,8 @@ local math = math
 local pairs = pairs
 local type = type
 local tostring = tostring
+local ipairs = ipairs
+local table = table
 
 require("LuaMath")
 local data = require("stat.data")
@@ -291,7 +293,9 @@ end
 -- ppd is the points per decade of k to be taken
 -- ss is the optional small signal input amplitude added to the output. If not given it is taken as 1.
 -- statfunc if given then it is called with progress
--- cfg is the configuration array as described in the sim function
+-- cfg is the configuration array as described in the sim function, and cfg.freqs: more values of k to measure, which
+--   need not be 1/integer (such as 0.4, which repeats after 5 samples), each above 0 and 0.5 at most. They join the
+--   sweep's in order of k
 -- nodeV is not changed: the test tone is added to the input on a copy of it
 function freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ss, statfunc,cfg)
 	if inik > 0.5 or fink > 0.5 then
@@ -400,6 +404,66 @@ function freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ss, statfun
 		outOf = function() return out end
 	end
 
+	-- Simulate the tone k (the upvalue above) and keep its Fourier coefficients in VOUT and VIN, measured over L
+	-- samples (clock periods in simMode 1): a whole number of the tone's repeats. nil and the problem if the output is no node
+	local function measure(L)
+		-- First we have to simulate to have the circuit settle to a steady state
+		-- Then we will simulate it for 10 cycles of the test tone
+		local N 
+		if simMode == 1 then
+			N = Nsettle + L*(#states)	-- If all states constitute 1 period then for each period we need #states to be evaluated
+		else
+			N = Nsettle + L
+		end
+		local vcomps,vnodes = sim(states,nodeVIn,N,cfg)
+		-- Get the voltage waveforms for inp and out from Nsettle + 1 to N
+		local vout = {}
+		local vinp = {}
+		local stateNum = Nsettle%(#states)+1
+		for i = Nsettle+1,N do
+			local ind = i-Nsettle
+			--[=[
+			-- Add the voltage of the starting node
+			local vo = vnodes[i][paths[stateNum].start]
+			for j = 1,#paths[stateNum] do
+				vo = vo + vcomps[paths[stateNum][j][1]][i]*paths[stateNum][j][2]
+			end
+			]=]
+			vout[ind] = vnodes[i][outOf(stateNum)] --vo
+			if vout[ind] == nil and (simMode ~= 1 or (ind - 1) % #states == 0) then
+				return nil, "The output "..tostring(outOf(stateNum)).." is not a node in state "..stateNum
+			end
+			vinp[ind] = vnodes[i][inp]
+			stateNum = stateNum + 1
+			if stateNum > #states then
+				stateNum = 1
+			end
+		end
+		-- Now we have the input and output discrete sample waveform in vout and vinp arrays
+		-- Now lets get the Fourier coefficient for the frequency 2*pi*k
+		local vore = vout[1]*math.cos(2*math.pi*k)
+		local voim = vout[1]*math.sin(2*math.pi*k)
+		local vire = vinp[1]*math.cos(2*math.pi*k)
+		local viim = vinp[1]*math.sin(2*math.pi*k)
+		local step = 1
+		if simMode == 1 then
+			step = #states 
+		end
+		for i = 1+step,#vout,step do
+			local n = ((i-1)/step + 1)
+			vore = data.arMeanS(vore,n-1,vout[i]*math.cos(2*math.pi*k*n))
+			voim = data.arMeanS(voim,n-1,vout[i]*math.sin(2*math.pi*k*n))
+			vire = data.arMeanS(vire,n-1,vinp[i]*math.cos(2*math.pi*k*n))
+			viim = data.arMeanS(viim,n-1,vinp[i]*math.sin(2*math.pi*k*n))
+		end
+		voim = voim * (-1)
+		viim = viim * (-1)
+		-- Multiply with 2 since it is a 2 sided spectrum so take powers from both sides
+		VOUT[#VOUT + 1] = {k,2*vore,2*voim}
+		VIN[#VIN + 1] = {k,2*vire,2*viim}
+		return true
+	end
+
 	local inikd = inik	-- Initial k for the decade
 	local doStatus
 	if statfunc and type(statfunc) == "function" then
@@ -418,60 +482,8 @@ function freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ss, statfun
 			if doStatus then
 				statfunc("Simulate for k="..k.." "..kmul.." "..inikd)
 			end
-			-- First we have to simulate to have the circuit settle to a steady state
-			-- Then we will simulate it for 10 cycles of the test tone
-			local N 
-			if simMode == 1 then
-				N = Nsettle + math.floor(10/k)*(#states)	-- If all states constitute 1 period then for each period we need #states to be evaluated
-			else
-				N = Nsettle + math.floor(10/k)
-			end
-			local vcomps,vnodes = sim(states,nodeVIn,N,cfg)
-			-- Get the voltage waveforms for inp and out from Nsettle + 1 to N
-			local vout = {}
-			local vinp = {}
-			local stateNum = Nsettle%(#states)+1
-			for i = Nsettle+1,N do
-				local ind = i-Nsettle
-				--[=[
-				-- Add the voltage of the starting node
-				local vo = vnodes[i][paths[stateNum].start]
-				for j = 1,#paths[stateNum] do
-					vo = vo + vcomps[paths[stateNum][j][1]][i]*paths[stateNum][j][2]
-				end
-				]=]
-				vout[ind] = vnodes[i][outOf(stateNum)] --vo
-				if vout[ind] == nil and (simMode ~= 1 or (ind - 1) % #states == 0) then
-					return nil, "The output "..tostring(outOf(stateNum)).." is not a node in state "..stateNum
-				end
-				vinp[ind] = vnodes[i][inp]
-				stateNum = stateNum + 1
-				if stateNum > #states then
-					stateNum = 1
-				end
-			end
-			-- Now we have the input and output discrete sample waveform in vout and vinp arrays
-			-- Now lets get the Fourier coefficient for the frequency 2*pi*k
-			local vore = vout[1]*math.cos(2*math.pi*k)
-			local voim = vout[1]*math.sin(2*math.pi*k)
-			local vire = vinp[1]*math.cos(2*math.pi*k)
-			local viim = vinp[1]*math.sin(2*math.pi*k)
-			local step = 1
-			if simMode == 1 then
-				step = #states 
-			end
-			for i = 1+step,#vout,step do
-				local n = ((i-1)/step + 1)
-				vore = data.arMeanS(vore,n-1,vout[i]*math.cos(2*math.pi*k*n))
-				voim = data.arMeanS(voim,n-1,vout[i]*math.sin(2*math.pi*k*n))
-				vire = data.arMeanS(vire,n-1,vinp[i]*math.cos(2*math.pi*k*n))
-				viim = data.arMeanS(viim,n-1,vinp[i]*math.sin(2*math.pi*k*n))
-			end
-			voim = voim * (-1)
-			viim = viim * (-1)
-			-- Multiply with 2 since it is a 2 sided spectrum so take powers from both sides
-			VOUT[#VOUT + 1] = {k,2*vore,2*voim}
-			VIN[#VIN + 1] = {k,2*vire,2*viim}
+			local ok,msg = measure(math.floor(10/k))
+			if not ok then return nil,msg end
 			local prek = k
 			k = k*kmul
 			-- Make 1/k integer
@@ -482,6 +494,41 @@ function freqResp(states, nodeV, inp, out, Nsettle, inik, fink, ppd, ss, statfun
 		end		-- while k <= inikd*10 do
 		inikd = inikd*10
 	end		-- while inikd <= fink do ends here
+	-- cfg.freqs: more values of k, such as 0.4, that need not be 1/integer. The tone repeats after q samples, the
+	-- smallest q with k*q an integer, so it is measured over whole repeats: 10 cycles or the next whole repeat after
+	if cfg and cfg.freqs and #cfg.freqs > 0 then
+		local have = {}
+		for i = 1,#VOUT do have[#have + 1] = VOUT[i][1] end
+		for _,kx in ipairs(cfg.freqs) do
+			if type(kx) ~= "number" or kx <= 0 or kx > 0.5 then
+				return nil, "cfg.freqs: "..tostring(kx).." should be a value of k above 0 and 0.5 at most"
+			end
+			local q
+			for n = 1,10000 do
+				if math.abs(kx*n - math.floor(kx*n + 0.5)) < 1e-9*n then q = n break end
+			end
+			if not q then return nil, "cfg.freqs: "..kx.." does not repeat within 10000 samples" end
+			local seen
+			for _,kh in ipairs(have) do if math.abs(kh - kx) < 1e-12 then seen = true end end
+			if not seen then
+				k = kx
+				if doStatus then
+					statfunc("Simulate for k="..k)
+				end
+				local cycles = math.floor(kx*q + 0.5)	-- cycles of the tone in one repeat
+				local ok,msg = measure(q*math.ceil(10/cycles))
+				if not ok then return nil,msg end
+				have[#have + 1] = kx
+			end
+		end
+		-- in order of k, VOUT and VIN together
+		local order = {}
+		for i = 1,#VOUT do order[i] = i end
+		table.sort(order,function(a,b) return VOUT[a][1] < VOUT[b][1] end)
+		local vo,vi = {},{}
+		for i,j in ipairs(order) do vo[i],vi[i] = VOUT[j],VIN[j] end
+		VOUT,VIN = vo,vi
+	end
 	-- Calculate the Magnitude and the phase of the signal here
 	local MAG = {}
 	local PHASE = {}

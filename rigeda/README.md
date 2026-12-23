@@ -9,7 +9,8 @@ response comes from the charges, clock phase by clock phase, in moments, without
     output; + to ground or to the input),
     **VIN** the input (+ is the input node, - to ground; TRAN its waveform in a transient), **GND** ground,
   * **SCAC** the analysis: OUT (the output net: an op-amp's output or any other net), FS (the clock in Hz; empty: frequencies as f/fs), FSTART and
-    FSTOP (as f/fs, at most 0.5), PPD (points per decade), NSETTLE (clock states to settle),
+    FSTOP (as f/fs, at most 0.5), PPD (points per decade), FREQS (more frequencies as f/fs, such as 0.4: the sweep's are
+    fs/integer), NSETTLE (clock states to settle),
   * **SCTRAN** the transient: FS (the clock in Hz; empty: the time is in clock periods), PERIODS (clock periods to
     run), NETS (the nets to keep; empty: all).
   * VIN's TRAN: a value (DC), `SIN(VO VA FREQ TD THETA PHASE)`, `PULSE(V1 V2 TD TR TF PW PER)`,
