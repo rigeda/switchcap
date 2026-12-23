@@ -14,11 +14,13 @@ clock phase: the capacitors and the nodes they join) and node rules (inputs, gro
 
 The `rigeda` folder makes switchcap a part of the [rigeda](https://github.com/rigeda/rigeda) schematic editor: draw
 the circuit with its library (capacitors, switches with their clock phases, ideal op-amps, the input) and run its
-AC and transient analyses from the Tools menu or over MCP. See [rigeda/README.md](rigeda/README.md).
+AC and transient analyses from the Tools menu or over MCP. [rigeda/README.md](rigeda/README.md) is the guide: setting
+up, the parts and their properties, the input source, the analyses, reading the output in a chosen clock phase, the
+results and the problems reported.
 
 `test/biquad` is a rigeda project: a switched capacitor biquad low-pass filter, wired and ready to analyse. Its
 schematic `biquad` has the AC analysis; `biquad_tran` is the same filter with 0.6p switched capacitors (its corner
-at fs/20) and a 40 kHz sine at a 1 MHz clock, for the transient: input and output step with the clock.
+at fs/20) and a sine input at a 1 MHz clock, for the transient: input and output step with the clock.
 
 ## Tests
 
