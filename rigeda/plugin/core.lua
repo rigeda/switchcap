@@ -193,7 +193,13 @@ function core.ac(desc,progress)
 		if node == nil and desc.grounds and desc.grounds[desc.output] then node = "G" end
 		out[ph] = node or desc.output
 	end
-	local ok,mag,phase = pcall(sc.freqResp,desc.states,nodeV,desc.input,out,c.nsettle,c.fstart,c.fstop,c.ppd,1,
+	-- freqResp reads the output in the state after the settling ones, then once per clock period: settle a whole
+	-- number of periods and the states before c.phase, so that it reads c.phase
+	local np = #desc.states
+	local nsettle = c.nsettle
+	local want = ((c.phase or 1) - 1) % np
+	nsettle = nsettle + (want - nsettle % np) % np
+	local ok,mag,phase = pcall(sc.freqResp,desc.states,nodeV,desc.input,out,nsettle,c.fstart,c.fstop,c.ppd,1,
 		status,{simMode = 1,freqs = c.freqs})
 	if not ok then error(mag,0) end		-- a stopped job goes on as an error
 	if not mag then return nil,"switchcap: "..tostring(phase) end
@@ -244,24 +250,30 @@ function core.tran(desc,progress)
 			return a < b
 		end)
 	end
-	-- each clock state's value held through the state: two points per state (its start and its end)
+	-- each clock state's value held through the state: two points per state (its start and its end). With
+	-- c.phase, only that phase's: held from its start for a whole clock period
 	local dt = 1/(np*fs)
 	local time,columns,last = {},{},{}
 	for j = 1,#nets do columns[j] = {} end
 	for i = 1,#vnodes do
 		local t0 = (i - 1)*dt
-		time[#time + 1] = t0
-		time[#time + 1] = t0 + dt
 		local ph = (i - 1) % np + 1
+		local keep = not c.phase or ph == c.phase
+		if keep then
+			time[#time + 1] = t0
+			time[#time + 1] = t0 + (c.phase and np or 1)*dt
+		end
 		for j,net in ipairs(nets) do
 			local node = desc.netNode[ph] and desc.netNode[ph][net]
 			local v = node and vnodes[i][node]
 			if v == nil and desc.grounds[net] then v = 0 end
 			if v == nil then v = last[j] or 0 end	-- a net on no capacitor in this phase: its last value
 			last[j] = v
-			local col = columns[j]
-			col[#col + 1] = v
-			col[#col + 1] = v
+			if keep then
+				local col = columns[j]
+				col[#col + 1] = v
+				col[#col + 1] = v
+			end
 		end
 	end
 	return {time = time,nets = nets,columns = columns}

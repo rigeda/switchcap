@@ -22,6 +22,11 @@ return {
 			description = "The nets to keep, separated by commas or spaces (empty: all)",
 			name = "NETS",
 		},
+		{
+			default = "",
+			description = "Show the nets as they are in this clock phase only, held through the clock period (a sampled output; empty: every phase)",
+			name = "PHASE",
+		},
 	},
 	representations = {
 		{

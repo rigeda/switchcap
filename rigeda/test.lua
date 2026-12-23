@@ -194,6 +194,26 @@ if tr then
 	end
 	check(worstT < 1e-3,string.format("the step response follows the charge equations (worst %.2e V)",worstT))
 	check(v5[#v5] < -0.9 and v5[#v5] > -1.1,"it settles near the DC gain -K1/K4 = -1 ("..v5[#v5]..")")
+	-- SCTRAN's PHASE: the nets as they are in that phase only, one value per clock period held through it
+	local sct
+	for _,inst in ipairs(sch:instances()) do if inst.comp == "SCTRAN" then sct = inst end end
+	for _,ph in ipairs{1,2} do
+		sct.properties.PHASE = tostring(ph)
+		local one = SC.transient(sch)
+		local ov,ot
+		if one then ov,ot = one:plot("tran"):get("N5") end
+		local sameV = ov and #ov == 2*300
+		for n = 1,300 do
+			local full = v5[4*(n - 1) + 2*(ph - 1) + 1]
+			if not (ov and ov[2*n - 1] == full and ov[2*n] == full) then sameV = false end
+		end
+		check(sameV and ot and near(ot[1],(ph - 1)*0.5e-6) and near(ot[2] - ot[1],1e-6),
+			"SCTRAN PHASE = "..ph..": that phase's values, each held for a clock period")
+	end
+	sct.properties.PHASE = "3"
+	local np3,npr3 = SC.transient(sch)
+	check(not np3 and table.concat(npr3 or {},"; "):find("PHASE",1,true),"SCTRAN PHASE beyond the phases is refused")
+	sct.properties.PHASE = ""
 end
 
 -- in the background (rigeda.jobs: a Lanes thread): the same results, progress, and a stop
@@ -376,13 +396,13 @@ if check(pres,"the passive low-pass: analysed ("..table.concat(prp or {},"; ")..
 	-- cfg.freqs: frequencies that are not fs/integer join the sweep in order, and match H(z) = 0.2/(z - 0.8) (CS/(CS +
 	-- CL), CL/(CS + CL)); the sweep's own points stay as they were. Through the plugin: SCAC's FREQS
 	local xm,xp = sc.freqResp(hs,hv,"N1","OUT",200,0.001,0.5,5,1,nil,{simMode = 1,freqs = {0.4,0.123}})
-	local inOrder,same,worstX = #xm == #hm + 2,true,0
+	local inOrder,kept,worstX = #xm == #hm + 2,true,0
 	local j = 1
 	for i = 1,#xm do
 		local k = xm[i][1]
 		if i > 1 and k <= xm[i-1][1] then inOrder = false end
 		if hm[j] and math.abs(hm[j][1] - k) < 1e-12 then
-			if xm[i][2] ~= hm[j][2] or xp[i][2] ~= hp[j][2] then same = false end
+			if xm[i][2] ~= hm[j][2] or xp[i][2] ~= hp[j][2] then kept = false end
 			j = j + 1
 		elseif k == 0.4 or k == 0.123 then
 			local zr,zi = math.cos(2*math.pi*k) - 0.8,math.sin(2*math.pi*k)
@@ -390,7 +410,7 @@ if check(pres,"the passive low-pass: analysed ("..table.concat(prp or {},"; ")..
 				math.abs(-math.deg(math.atan(zi,zr)) - xp[i][2]))
 		end
 	end
-	check(inOrder and same and j - 1 == #hm and worstX < 1e-6,string.format(
+	check(inOrder and kept and j - 1 == #hm and worstX < 1e-6,string.format(
 		"freqResp: cfg.freqs 0.4 and 0.123 join the sweep in order and match H(z) (worst %.2g)",worstX))
 	local scac
 	for _,inst in ipairs(passive:instances()) do if inst.comp == "SCAC" then scac = inst end end
@@ -405,6 +425,31 @@ if check(pres,"the passive low-pass: analysed ("..table.concat(prp or {},"; ")..
 	local nres,np = SC.analyse(passive)
 	check(not nres and table.concat(np or {},"; "):find("FREQS",1,true),"SCAC's FREQS above 0.5 is refused")
 	scac.properties.FREQS = ""
+	-- SCAC's PHASE: the phase the output and the input are read in. Phase 1 whatever NSETTLE is (freqResp reads the
+	-- state after the settling ones); phase 2 as freqResp reads it after an odd number of settling states
+	local function respOf(r) return r and r:plot("ac"):get("OUT") end
+	local function worstOf(a,m,p)
+		local w = 0
+		for i = 1,#m do
+			local mm = math.sqrt(a[i][1]^2 + a[i][2]^2)
+			local d = math.abs(math.deg(math.atan(a[i][2],a[i][1])) - p[i][2]) % 360
+			w = math.max(w,math.abs(20*math.log(mm,10) - 20*math.log(m[i][2],10)),math.min(d,360 - d))
+		end
+		return w
+	end
+	scac.properties.NSETTLE = "201"
+	local r1 = respOf(SC.analyse(passive))
+	check(r1 and #r1 == #hm and worstOf(r1,hm,hp) < 1e-6,"SCAC PHASE (default 1): phase 1 with an odd NSETTLE too")
+	scac.properties.PHASE = "2"
+	scac.properties.NSETTLE = "200"
+	local r2 = respOf(SC.analyse(passive))
+	local m2,p2 = sc.freqResp(hs,hv,"N1","OUT",201,0.001,0.5,5,1,nil,{simMode = 1})
+	check(r2 and #r2 == #m2 and worstOf(r2,m2,p2) < 1e-6 and worstOf(r2,hm,hp) > 0.01,
+		"SCAC PHASE = 2: the response read in phase 2, not phase 1's")
+	scac.properties.PHASE = "3"
+	local r3,p3 = SC.analyse(passive)
+	check(not r3 and table.concat(p3 or {},"; "):find("PHASE",1,true),"SCAC PHASE beyond the phases is refused")
+	scac.properties.PHASE = "1"
 end
 passive.dirty = false
 

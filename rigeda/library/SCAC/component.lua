@@ -42,6 +42,11 @@ return {
 			description = "Clock states to let the circuit settle before measuring",
 			name = "NSETTLE",
 		},
+		{
+			default = "1",
+			description = "The clock phase the output (and the input) is read in, once per clock period",
+			name = "PHASE",
+		},
 	},
 	representations = {
 		{

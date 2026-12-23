@@ -11,11 +11,11 @@
 --     voltage of its + input: the node is ground (G), or the input when + goes to the input
 -- Tools > Switched capacitor > Simulate runs the analyses the schematic's analysis parts ask for, in the
 -- background, and sends their results together (simulationDone):
---   * an SCAC part: switchcap's freqResp with its settings (output net, clock, sweep): an AC plot, which the
---     waveform viewer shows in dB on a log axis
+--   * an SCAC part: switchcap's freqResp with its settings (output net, clock, sweep, the phase the output is read
+--     in): an AC plot, which the waveform viewer shows in dB on a log axis
 --   * an SCTRAN part: switchcap's sim with its settings (clock, clock periods, nets) and the input waveform of VIN's
 --     TRAN: a transient plot of the nets' voltages, one value per clock phase held through the phase (the voltages
---     of a switched capacitor circuit are steps)
+--     of a switched capacitor circuit are steps); with its PHASE, one value per clock period: that phase's
 --
 -- Settings: library (the name of the switchcap library in projects; default "switchcap").
 -- Plugin functions (rigeda.plugins.get("switchcap")):
@@ -274,7 +274,11 @@ function P.circuit(sch,kind)
 		ppd = tonumber(p.PPD) or 20,
 		nsettle = tonumber(p.NSETTLE) or 1000,
 		freqs = {},
+		phase = tonumber(p.PHASE) or 1,
 	}
+	if kind == "ac" and (cfg.phase ~= math.floor(cfg.phase) or cfg.phase < 1 or cfg.phase > nphases) then
+		problem("SCAC: PHASE "..tostring(p.PHASE).." should be a clock phase, 1 to "..nphases)
+	end
 	for v in tostring(p.FREQS or ""):gmatch("[^,%s]+") do
 		local k = tonumber(v)
 		if k and k > 0 and k <= 0.5 then
@@ -290,8 +294,12 @@ function P.circuit(sch,kind)
 	end
 	if kind == "tran" and sctran then
 		local t = sctran.properties
-		cfg = {fs = P.value(t.FS),periods = tonumber(t.PERIODS) or 100,nets = {}}
+		cfg = {fs = P.value(t.FS),periods = tonumber(t.PERIODS) or 100,nets = {},phase = tonumber(t.PHASE)}
 		if cfg.periods < 1 then problem("SCTRAN: PERIODS should be 1 or more") end
+		if tostring(t.PHASE or ""):match("%S") and (not cfg.phase or cfg.phase ~= math.floor(cfg.phase) or
+				cfg.phase < 1 or cfg.phase > nphases) then
+			problem("SCTRAN: PHASE "..tostring(t.PHASE).." should be empty or a clock phase, 1 to "..nphases)
+		end
 		for n in tostring(t.NETS or ""):gmatch("[^,%s]+") do
 			local known
 			for ph = 1,nphases do if netNode[ph] and netNode[ph][n] then known = true end end
