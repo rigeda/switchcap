@@ -23,7 +23,7 @@ local K1,K4,K5,K6,C1,C2 = 0.05,0.05,0.05,1.36,2e-12,2e-12
 local dir = files.join(os.getenv("TEMP") or os.getenv("TMPDIR") or ".","switchcap_rigeda_test")
 files.removeTree(dir)
 local prj = assert(rigeda.newProject(dir,"sctest"))
-assert(prj:addLibrary{name = "switchcap",path = files.abs("library"),pathMode = "absolute"})
+assert(prj:addLibrary{name = "switchcap",path = files.abs("library"),pathMode = "absolute",componentMode = "linked"})
 assert(prj:newSchematic("biquad"))
 local sch = assert(rigeda.openSchematic("biquad"))
 

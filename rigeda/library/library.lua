@@ -1,15 +1,16 @@
 -- rigeda library "switchcap": the parts the switched capacitor analysis (switchcap) understands. rigeda runs this file
--- with the library and rigeda as its arguments. The components are made by ../makelib.lua; this file is not.
+-- once, with the library and rigeda as its arguments; each component describes itself in its component.lua. The
+-- components are made by ../makelib.lua; this file is not.
 local lib = ...
-local kit = require("rigeda.libkit")
 
-local L = kit.standard(lib, {
+local L = {
 	name = "switchcap",
 	description = "Switched capacitor circuits: capacitors, switches with clock phases, ideal op-amps, the input "..
 		"and the analysis, for the switchcap plugin",
-	version = "0.1",
+	version = "0.2",
 	pinTypes = {"passive", "input", "output", "power"},
-})
+	events = {},
+}
 
 -- Ground: the net of a GND pin is the ground net 0, unless a label names it
 function L.events.netsComputed(_, nets)
