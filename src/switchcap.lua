@@ -8,9 +8,15 @@ local tostring = tostring
 local ipairs = ipairs
 local table = table
 
-require("LuaMath")
-local data = require("stat.data")
-local tu = require("tableutils")
+local tu = require("tableUtils")
+
+-- The running mean (LuaMath's stat.data.arMeanS, the only thing switchcap used from LuaMath: so switchcap needs only
+-- tableUtils, which rigeda has too): mean of n numbers, and the next number num -> the mean of the n+1
+local data = {}
+function data.arMeanS(mean,n,num)
+	local fac = n/(n+1)
+	return mean*fac + num/(n+1)
+end
 
 local M = {} 
 package.loaded[modname] = M
