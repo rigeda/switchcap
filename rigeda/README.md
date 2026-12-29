@@ -12,6 +12,10 @@ This folder has three parts:
 
 ## Setting up
 
+The Windows and Linux packages of rigeda come with switchcap set up: the plugin is loaded and the project manager
+offers its library, so steps 1 and 2 are done (placing a part from the library adds it to the project). With rigeda
+from its source:
+
 1. In rigeda, open Tools > Plugin manager and add the folder `switchcap/rigeda/plugin` with the name `switchcap`.
    You can also add it in the configuration: `{name = "switchcap", path = ".../switchcap/rigeda/plugin"}`. The
    waveform viewer plugin (`waves`) shows the results.
